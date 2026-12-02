@@ -31,10 +31,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/theupdateframework/go-tuf/data"
+	"github.com/theupdateframework/go-tuf/data" //nolint:staticcheck // legacy go-tuf required for tuf v0.0.1 entries
 	// This will support deprecated ECDSA hex-encoded keys in TUF metadata.
 	// Will be removed when sigstore migrates entirely off hex-encoded.
-	_ "github.com/theupdateframework/go-tuf/pkg/deprecated/set_ecdsa"
+	_ "github.com/theupdateframework/go-tuf/pkg/deprecated/set_ecdsa" //nolint:staticcheck // legacy go-tuf required for tuf v0.0.1 entries
 
 	"github.com/sigstore/rekor/pkg/log"
 	"github.com/sigstore/rekor/pkg/types"

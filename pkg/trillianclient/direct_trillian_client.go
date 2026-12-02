@@ -37,8 +37,8 @@ import (
 )
 
 const (
-	defaultRootPollMin = 100 * time.Millisecond
-	defaultRootPollMax = 2 * time.Second
+	defaultMinRootPoll = 100 * time.Millisecond
+	defaultMaxRootPoll = 2 * time.Second
 )
 
 // directTrillianClient is a stateless, per-RPC wrapper around the Trillian gRPC
@@ -55,7 +55,7 @@ func newDirectTrillianClient(logClient trillian.TrillianLogClient, logID int64) 
 	return &directTrillianClient{
 		client:  logClient,
 		logID:   logID,
-		pollMin: defaultRootPollMin,
+		pollMin: defaultMinRootPoll,
 	}
 }
 
@@ -102,7 +102,7 @@ func (t *directTrillianClient) AddLeaf(ctx context.Context, byteValue []byte) *i
 		minBackoff := max(t.pollMin, time.Millisecond)
 		b := &backoff.Backoff{
 			Min:    minBackoff,
-			Max:    max(defaultRootPollMax, minBackoff),
+			Max:    max(defaultMaxRootPoll, minBackoff),
 			Factor: 2,
 			Jitter: true,
 		}
