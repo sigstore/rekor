@@ -29,9 +29,9 @@ import (
 	"github.com/sigstore/rekor/pkg/pki/identity"
 	"github.com/sigstore/rekor/pkg/util/jcs"
 	sigsig "github.com/sigstore/sigstore/pkg/signature"
-	"github.com/theupdateframework/go-tuf/data"
-	"github.com/theupdateframework/go-tuf/pkg/keys"
-	"github.com/theupdateframework/go-tuf/verify"
+	"github.com/theupdateframework/go-tuf/data"     //nolint:staticcheck // legacy go-tuf required for tuf v0.0.1 verification
+	"github.com/theupdateframework/go-tuf/pkg/keys" //nolint:staticcheck // legacy go-tuf required for tuf v0.0.1 verification
+	"github.com/theupdateframework/go-tuf/verify"   //nolint:staticcheck // legacy go-tuf required for tuf v0.0.1 verification
 )
 
 type Signature struct {

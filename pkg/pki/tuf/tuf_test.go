@@ -26,8 +26,8 @@ import (
 	"time"
 
 	"github.com/sigstore/sigstore/pkg/cryptoutils"
-	_ "github.com/theupdateframework/go-tuf/pkg/deprecated/set_ecdsa"
-	"github.com/theupdateframework/go-tuf/verify"
+	_ "github.com/theupdateframework/go-tuf/pkg/deprecated/set_ecdsa" //nolint:staticcheck // legacy go-tuf required for tuf v0.0.1 verification
+	"github.com/theupdateframework/go-tuf/verify"                     //nolint:staticcheck // legacy go-tuf required for tuf v0.0.1 verification
 )
 
 func patchIsExpired() func() {
