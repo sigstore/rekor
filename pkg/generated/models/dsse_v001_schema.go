@@ -160,8 +160,8 @@ func (m *DSSEV001Schema) validateSignatures(formats strfmt.Registry) error {
 	}
 
 	for i := 0; i < len(m.Signatures); i++ {
-		if typeutils.IsZero(m.Signatures[i]) { // not required
-			continue
+		if m.Signatures[i] == nil {
+			return validate.Required("signatures"+"."+strconv.Itoa(i), "body", m.Signatures[i])
 		}
 
 		if m.Signatures[i] != nil {

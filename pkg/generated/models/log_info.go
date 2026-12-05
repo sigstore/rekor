@@ -94,8 +94,8 @@ func (m *LogInfo) validateInactiveShards(formats strfmt.Registry) error {
 	}
 
 	for i := 0; i < len(m.InactiveShards); i++ {
-		if typeutils.IsZero(m.InactiveShards[i]) { // not required
-			continue
+		if m.InactiveShards[i] == nil {
+			return validate.Required("inactiveShards"+"."+strconv.Itoa(i), "body", m.InactiveShards[i])
 		}
 
 		if m.InactiveShards[i] != nil {
