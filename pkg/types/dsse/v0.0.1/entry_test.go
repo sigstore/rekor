@@ -754,7 +754,7 @@ func TestV001Entry_RejectsNonStandardBase64Signature(t *testing.T) {
 	// URL-safe encoding is guaranteed to contain '-' or '_'.
 	var stdEnv *dsse.Envelope
 	var rawSig []byte
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		cand := envelope(t, key, []byte(fmt.Sprintf("payload-%d", i)))
 		if strings.ContainsAny(cand.Signatures[0].Sig, "+/") {
 			rawSig, err = base64.StdEncoding.DecodeString(cand.Signatures[0].Sig)
