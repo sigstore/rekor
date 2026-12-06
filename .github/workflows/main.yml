@@ -28,6 +28,10 @@ on:
 permissions:
   contents: read
 
+env:
+  MINISIGN_VERSION: "0.12"
+  MINISIGN_SHA256: "9a599b48ba6eb7b1e80f12f36b94ceca7c00b7a5173c95c3efc88d9822957e73"
+
 jobs:
   docker-build:
     name: Build Docker image (${{ matrix.os }}, ${{ matrix.platform }})
@@ -171,12 +175,14 @@ jobs:
     needs: build
 
     steps:
-      - name: Set up Homebrew
-        id: set-up-homebrew
-        uses: Homebrew/actions/setup-homebrew@61b401267256bb9c047d6d1481b176d5772a0ba7
-      - name: download minisign
+      - name: Install minisign
         run: |
-          brew install minisign
+          curl -fsSL "https://github.com/jedisct1/minisign/releases/download/${MINISIGN_VERSION}/minisign-${MINISIGN_VERSION}-linux.tar.gz" -o /tmp/minisign.tar.gz
+          echo "${MINISIGN_SHA256}  /tmp/minisign.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/minisign.tar.gz -C /tmp
+          sudo install -m 0755 "/tmp/minisign-linux/$(uname -m)/minisign" /usr/local/bin/minisign
+          rm -rf /tmp/minisign.tar.gz /tmp/minisign-linux
+          minisign -v
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -220,12 +226,14 @@ jobs:
     needs: build
 
     steps:
-      - name: Set up Homebrew
-        id: set-up-homebrew
-        uses: Homebrew/actions/setup-homebrew@61b401267256bb9c047d6d1481b176d5772a0ba7
-      - name: download minisign
+      - name: Install minisign
         run: |
-          brew install minisign
+          curl -fsSL "https://github.com/jedisct1/minisign/releases/download/${MINISIGN_VERSION}/minisign-${MINISIGN_VERSION}-linux.tar.gz" -o /tmp/minisign.tar.gz
+          echo "${MINISIGN_SHA256}  /tmp/minisign.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/minisign.tar.gz -C /tmp
+          sudo install -m 0755 "/tmp/minisign-linux/$(uname -m)/minisign" /usr/local/bin/minisign
+          rm -rf /tmp/minisign.tar.gz /tmp/minisign-linux
+          minisign -v
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -238,8 +246,7 @@ jobs:
       - name: Install backfill test dependencies
         run: |
           go install ./cmd/rekor-cli
-          sudo add-apt-repository ppa:savoury1/minisign && sudo apt-get update && sudo apt-get install minisign
-          sudo apt install redis-tools default-mysql-client -y
+          sudo apt-get update && sudo apt-get install -y redis-tools default-mysql-client
       - name: Backfill test redis
         run: ./tests/backfill-test.sh
         env:
@@ -267,12 +274,14 @@ jobs:
     needs: build
 
     steps:
-      - name: Set up Homebrew
-        id: set-up-homebrew
-        uses: Homebrew/actions/setup-homebrew@61b401267256bb9c047d6d1481b176d5772a0ba7
-      - name: download minisign
+      - name: Install minisign
         run: |
-          brew install minisign
+          curl -fsSL "https://github.com/jedisct1/minisign/releases/download/${MINISIGN_VERSION}/minisign-${MINISIGN_VERSION}-linux.tar.gz" -o /tmp/minisign.tar.gz
+          echo "${MINISIGN_SHA256}  /tmp/minisign.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/minisign.tar.gz -C /tmp
+          sudo install -m 0755 "/tmp/minisign-linux/$(uname -m)/minisign" /usr/local/bin/minisign
+          rm -rf /tmp/minisign.tar.gz /tmp/minisign-linux
+          minisign -v
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
