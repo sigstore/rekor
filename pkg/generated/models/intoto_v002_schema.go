@@ -412,8 +412,8 @@ func (m *IntotoV002SchemaContentEnvelope) validateSignatures(formats strfmt.Regi
 	}
 
 	for i := 0; i < len(m.Signatures); i++ {
-		if typeutils.IsZero(m.Signatures[i]) { // not required
-			continue
+		if m.Signatures[i] == nil {
+			return validate.Required("content"+"."+"envelope"+"."+"signatures"+"."+strconv.Itoa(i), "body", m.Signatures[i])
 		}
 
 		if m.Signatures[i] != nil {
