@@ -16,9 +16,12 @@
 package jar
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/pem"
 	"errors"
+	"io"
 	"os"
 	"reflect"
 	"strings"
@@ -28,6 +31,7 @@ import (
 	"github.com/go-openapi/strfmt"
 	"github.com/sigstore/rekor/internal/config"
 	"github.com/sigstore/rekor/pkg/generated/models"
+	"github.com/sigstore/rekor/pkg/pki/pkcs7"
 	"github.com/sigstore/rekor/pkg/types"
 	"go.uber.org/goleak"
 )
@@ -198,6 +202,107 @@ func TestJarMetadataSize(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "exceeds max allowed size 10") {
 		t.Fatalf("unexpected error %v", err)
+	}
+}
+
+// unrelated to test.jar; the certificate inside carries test@rekor.dev
+const unsignedSignatureBlock = `-----BEGIN PKCS7-----
+MIIDCgYJKoZIhvcNAQcCoIIC+zCCAvcCAQExADALBgkqhkiG9w0BBwGgggLdMIIC
+2TCCAjqgAwIBAgIUAL0Gw2SJvPW8PbXw+42XwmW8//owCgYIKoZIzj0EAwIwfTEL
+MAkGA1UEBhMCVVMxCzAJBgNVBAgMAk1BMQ8wDQYDVQQHDAZCb3N0b24xITAfBgNV
+BAoMGEludGVybmV0IFdpZGdpdHMgUHR5IEx0ZDEOMAwGA1UEAwwFUmVrb3IxHTAb
+BgkqhkiG9w0BCQEWDnRlc3RAcmVrb3IuZGV2MCAXDTIxMDQxOTE0MTMyMFoYDzQ0
+ODUwNTMxMTQxMzIwWjB9MQswCQYDVQQGEwJVUzELMAkGA1UECAwCTUExDzANBgNV
+BAcMBkJvc3RvbjEhMB8GA1UECgwYSW50ZXJuZXQgV2lkZ2l0cyBQdHkgTHRkMQ4w
+DAYDVQQDDAVSZWtvcjEdMBsGCSqGSIb3DQEJARYOdGVzdEByZWtvci5kZXYwgZsw
+EAYHKoZIzj0CAQYFK4EEACMDgYYABABN0k2SaX5iK6Ahw8m+wXbQml4E8GEL0qLA
+lA0Gu8thlhvAcOLdPzNxPl2tsM7bBzTrD2H4iLM4myvpT4x2NgbjyAClvhXfJTOY
+m7oTFcKq0kNf8LEV2fjBpfdrw9yiS1DV6YWHwCzc3TUrZIChGhMYnfZPVu997wzy
+euVBSUMeO5Lmp6NTMFEwHQYDVR0OBBYEFJPLiMMFN5Cm6/rjOTPR2HWbbO5PMB8G
+A1UdIwQYMBaAFJPLiMMFN5Cm6/rjOTPR2HWbbO5PMA8GA1UdEwEB/wQFMAMBAf8w
+CgYIKoZIzj0EAwIDgYwAMIGIAkIBmRqxw8sStWknjeOgdyKkd+vFehNuVaiHAKGs
+z+6KG3jPG5xN5+/Ws+OMTAp7Hv6HH5ChDO3LJ6t/sCun1otdWmICQgCUqg1ke+Rj
+nVqVlz1rUR7CTL2SlG9Xg1kAkYH4vMn/otEuAhnKf+GWLNB1l/dTFNEyysvIA6yd
+FG8HXGWcnVVIVaEAMQA=
+-----END PKCS7-----`
+
+// test.jar is signed by META-INF/SIGSTORE.SF with META-INF/SIGSTORE.EC. Adding a
+// META-INF/AAAA.EC with no matching .SF file leaves that signature valid, because
+// jarutils.Verify pairs blocks with .SF files and ignores the rest.
+func TestSignatureComesFromVerifiedBlock(t *testing.T) {
+	jarBytes, err := os.ReadFile("tests/test.jar")
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, _ := pem.Decode([]byte(unsignedSignatureBlock))
+	if block == nil {
+		t.Fatal("could not decode PKCS7 block")
+	}
+
+	zipReader, err := zip.NewReader(bytes.NewReader(jarBytes), int64(len(jarBytes)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tampered := &bytes.Buffer{}
+	zipWriter := zip.NewWriter(tampered)
+	unsigned, err := zipWriter.Create("META-INF/AAAA.EC")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := unsigned.Write(block.Bytes); err != nil {
+		t.Fatal(err)
+	}
+	var signed []byte
+	for _, f := range zipReader.File {
+		if f.Name == "META-INF/SIGSTORE.EC" {
+			rc, err := f.Open()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if signed, err = io.ReadAll(rc); err != nil {
+				t.Fatal(err)
+			}
+			if err := rc.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := zipWriter.Copy(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zipWriter.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if len(signed) == 0 {
+		t.Fatal("tests/test.jar has no META-INF/SIGSTORE.EC")
+	}
+
+	v := V001Entry{
+		JARModel: models.JarV001Schema{
+			Archive: &models.JarV001SchemaArchive{
+				Content: strfmt.Base64(tampered.Bytes()),
+			},
+		},
+	}
+	_, sigObj, err := v.fetchExternalEntities(context.Background())
+	if err != nil {
+		t.Fatalf("unexpected failure for a validly signed jar: %v", err)
+	}
+	got, err := sigObj.CanonicalValue()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	signedObj, err := pkcs7.NewSignature(bytes.NewReader(signed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := signedObj.CanonicalValue()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Error("entry recorded a signature block that was never verified")
 	}
 }
 

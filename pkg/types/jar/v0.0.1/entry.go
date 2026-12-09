@@ -252,11 +252,10 @@ func (v *V001Entry) fetchExternalEntities(_ context.Context) (*pkcs7.PublicKey, 
 		return nil, nil, &types.InputValidationError{Err: errors.New("multiple signatures detected in JAR; unable to process")}
 	}
 
-	// we need to find and extract the PKCS7 bundle from the JAR file manually
-	sigPKCS7, err := extractPKCS7SignatureFromJAR(zipReader)
-	if err != nil {
-		return nil, nil, &types.InputValidationError{Err: err}
-	}
+	// jarutils.Verify only verifies a signature block that has a matching
+	// META-INF/*.SF file, so take the block it checked rather than searching the
+	// archive again for one that looks like a signature.
+	sigPKCS7 := jarObjs[0].Raw
 
 	keyObj, err := pkcs7.NewPublicKey(bytes.NewReader(sigPKCS7))
 	if err != nil {
@@ -347,36 +346,6 @@ func (v *V001Entry) validate() error {
 	}
 
 	return nil
-}
-
-// extractPKCS7SignatureFromJAR extracts the first signature file from the JAR and returns it
-func extractPKCS7SignatureFromJAR(inz *zip.Reader) ([]byte, error) {
-	for _, f := range inz.File {
-		dir, name := path.Split(strings.ToUpper(f.Name))
-		if dir != "META-INF/" || name == "" {
-			continue
-		}
-		i := strings.LastIndex(name, ".")
-		if i < 0 {
-			continue
-		}
-		fileExt := name[i:]
-		if fileExt == ".RSA" || fileExt == ".DSA" || fileExt == ".EC" || strings.HasPrefix(name, "SIG-") {
-			fileReader, err := f.Open()
-			if err != nil {
-				return nil, err
-			}
-			contents, err := io.ReadAll(fileReader)
-			if err != nil {
-				return nil, err
-			}
-			if err = fileReader.Close(); err != nil {
-				return nil, err
-			}
-			return contents, nil
-		}
-	}
-	return nil, errors.New("unable to locate signature in JAR file")
 }
 
 func (v *V001Entry) CreateFromArtifactProperties(ctx context.Context, props types.ArtifactProperties) (models.ProposedEntry, error) {
