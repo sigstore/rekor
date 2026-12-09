@@ -21,8 +21,10 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/sha512"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/binary"
@@ -72,14 +74,14 @@ func (s *SignedNote) Sign(identity string, signer signature.Signer, opts signatu
 }
 
 // Verify checks that one of the signatures can be successfully verified using
-// the supplied public key
+// the supplied public key. It uses SHA-384 for ECDSA P-384, SHA-256 for
+// other ECDSA curves and RSA, and the original message for Ed25519.
 func (s SignedNote) Verify(verifier signature.Verifier) bool {
 	if len(s.Signatures) == 0 {
 		return false
 	}
 
 	msg := []byte(s.Note)
-	digest := sha256.Sum256(msg)
 
 	pk, err := verifier.PublicKey()
 	if err != nil {
@@ -88,6 +90,15 @@ func (s SignedNote) Verify(verifier signature.Verifier) bool {
 	verifierPkHash, err := getPublicKeyHash(pk)
 	if err != nil {
 		return false
+	}
+
+	var digest []byte
+	if ecdsaKey, ok := pk.(*ecdsa.PublicKey); ok && ecdsaKey.Curve == elliptic.P384() {
+		sum := sha512.Sum384(msg)
+		digest = sum[:]
+	} else {
+		sum := sha256.Sum256(msg)
+		digest = sum[:]
 	}
 
 	for _, s := range s.Signatures {
@@ -103,7 +114,7 @@ func (s SignedNote) Verify(verifier signature.Verifier) bool {
 		opts := []signature.VerifyOption{}
 		switch pk.(type) {
 		case *rsa.PublicKey, *ecdsa.PublicKey:
-			opts = append(opts, options.WithDigest(digest[:]))
+			opts = append(opts, options.WithDigest(digest))
 		case ed25519.PublicKey:
 			break
 		default:
