@@ -19,6 +19,7 @@ package signer
 import (
 	"context"
 	"crypto"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -49,8 +50,45 @@ type SigningConfig struct {
 }
 
 func (sc SigningConfig) IsUnset() bool {
-	return sc.SigningSchemeOrKeyPath == "" && sc.FileSignerPassword == "" &&
-		sc.TinkKEKURI == "" && sc.TinkKeysetPath == ""
+	return sc == SigningConfig{}
+}
+
+// IsGCPKMS reports whether this signing config uses Google Cloud KMS.
+func (sc SigningConfig) IsGCPKMS() bool {
+	return strings.HasPrefix(sc.SigningSchemeOrKeyPath, gcp.ReferenceScheme)
+}
+
+// IsKMS reports whether this signing config uses a supported KMS provider.
+func (sc SigningConfig) IsKMS() bool {
+	return slices.ContainsFunc(kms.SupportedProviders(), func(s string) bool {
+		return strings.HasPrefix(sc.SigningSchemeOrKeyPath, s)
+	})
+}
+
+// Validate checks that a configured SigningConfig has the required fields for its scheme.
+func (sc SigningConfig) Validate() error {
+	if sc.SigningSchemeOrKeyPath == "" {
+		return errors.New("signingSchemeOrKeyPath must be set")
+	}
+	if sc.SigningSchemeOrKeyPath == TinkScheme && (sc.TinkKEKURI == "" || sc.TinkKeysetPath == "") {
+		return errors.New("tink signer requires both tinkKEKURI and tinkKeysetPath")
+	}
+	return nil
+}
+
+// InheritGCPKMSDefaults populates unset GCP KMS retry and timeout values from defaults
+// when this config uses the gcpkms:// scheme.
+func (sc SigningConfig) InheritGCPKMSDefaults(defaults SigningConfig) SigningConfig {
+	if !sc.IsGCPKMS() {
+		return sc
+	}
+	if sc.GCPKMSRetries == 0 {
+		sc.GCPKMSRetries = defaults.GCPKMSRetries
+	}
+	if sc.GCPKMSTimeout == 0 {
+		sc.GCPKMSTimeout = defaults.GCPKMSTimeout
+	}
+	return sc
 }
 
 func New(ctx context.Context, signer, pass, tinkKEKURI, tinkKeysetPath string, gcpkmsretries, gcpkmstimeout uint) (signature.Signer, error) {

@@ -52,9 +52,15 @@ type LogRange struct {
 	TreeLength    int64                      `json:"treeLength" yaml:"treeLength"`       // unused for active tree
 	SigningConfig signer.SigningConfig       `json:"signingConfig" yaml:"signingConfig"` // if unset, assume same as active tree
 	GRPCConfig    *trillianclient.GRPCConfig `json:"grpcEndpoint" yaml:"grpcEndpoint"`   // if unset, assume same as active tree
-	Signer        signature.Signer
-	PemPubKey     string // PEM-encoded PKIX public key
-	LogID         string // Hex-encoded SHA256 digest of PKIX-encoded public key
+	Signer        signature.Signer           `json:"-" yaml:"-"`
+	PemPubKey     string                     `json:"-" yaml:"-"` // PEM-encoded PKIX public key
+	LogID         string                     `json:"-" yaml:"-"` // Hex-encoded SHA256 digest of PKIX-encoded public key
+}
+
+type initializedSigner struct {
+	signer    signature.Signer
+	pemPubKey string
+	logID     string
 }
 
 func (l LogRange) String() string {
@@ -63,9 +69,41 @@ func (l LogRange) String() string {
 
 // NewLogRanges initializes the active and any inactive log shards from a config file.
 func NewLogRanges(ctx context.Context, inactiveShardsPath string, activeTreeID int64, signingConfig signer.SigningConfig) (*LogRanges, error) {
-	if activeTreeID == 0 {
-		return nil, errors.New("non-zero active tree ID required; please set the active tree ID via the `--trillian_log_server.tlog_id` flag")
+	if activeTreeID <= 0 {
+		return nil, errors.New("positive, non-zero active tree ID required; please set the active tree ID via the `--trillian_log_server.tlog_id` flag")
 	}
+
+	var ranges Ranges
+	if inactiveShardsPath != "" {
+		// Load and validate inactive shard configurations before initializing any signers.
+		var err error
+		ranges, err = logRangesFromPath(inactiveShardsPath)
+		if err != nil {
+			return nil, fmt.Errorf("log ranges from path: %w", err)
+		}
+
+		seenTreeIDs := map[int64]struct{}{
+			activeTreeID: {},
+		}
+		for _, r := range ranges {
+			if r.TreeID <= 0 {
+				return nil, fmt.Errorf("inactive shard tree ID must be positive, got %d", r.TreeID)
+			}
+			if r.TreeID == activeTreeID {
+				return nil, fmt.Errorf("inactive shard tree ID %d duplicates active tree ID", r.TreeID)
+			}
+			if _, exists := seenTreeIDs[r.TreeID]; exists {
+				return nil, fmt.Errorf("duplicate inactive shard tree ID %d", r.TreeID)
+			}
+			seenTreeIDs[r.TreeID] = struct{}{}
+			if !r.SigningConfig.IsUnset() {
+				if err := r.SigningConfig.Validate(); err != nil {
+					return nil, fmt.Errorf("invalid signing config for tree id %d: %w", r.TreeID, err)
+				}
+			}
+		}
+	}
+
 	// Initialize active shard
 	activeLog, err := initializeRange(ctx, LogRange{TreeID: activeTreeID, SigningConfig: signingConfig})
 	if err != nil {
@@ -77,27 +115,85 @@ func NewLogRanges(ctx context.Context, inactiveShardsPath string, activeTreeID i
 		return &LogRanges{active: activeLog}, nil
 	}
 
-	// Initialize inactive shards from inactive tree IDs
-	ranges, err := logRangesFromPath(inactiveShardsPath)
-	if err != nil {
-		return nil, fmt.Errorf("log ranges from path: %w", err)
-	}
-	for i, r := range ranges {
-		// If no signing config is provided, use the active tree signing key
-		if r.SigningConfig.IsUnset() {
-			r.SigningConfig = signingConfig
+	signerCache := make(map[signer.SigningConfig]initializedSigner)
+	if activeLog.SigningConfig.SigningSchemeOrKeyPath != signer.MemoryScheme {
+		signerCache[signerCacheKey(activeLog.SigningConfig)] = initializedSigner{
+			signer:    activeLog.Signer,
+			pemPubKey: activeLog.PemPubKey,
+			logID:     activeLog.LogID,
 		}
-		r, err := initializeRange(ctx, r)
+	}
+
+	for i, r := range ranges {
+		// If no signing config is provided, reuse the active tree signer directly.
+		if r.SigningConfig.IsUnset() {
+			r.SigningConfig = activeLog.SigningConfig
+			r.Signer = activeLog.Signer
+			r.PemPubKey = activeLog.PemPubKey
+			r.LogID = activeLog.LogID
+			ranges[i] = r
+			continue
+		}
+
+		r.SigningConfig = r.SigningConfig.InheritGCPKMSDefaults(signingConfig)
+
+		if r.SigningConfig.SigningSchemeOrKeyPath != signer.MemoryScheme {
+			if cached, ok := signerCache[signerCacheKey(r.SigningConfig)]; ok {
+				r.Signer = cached.signer
+				r.PemPubKey = cached.pemPubKey
+				r.LogID = cached.logID
+				ranges[i] = r
+				continue
+			}
+		}
+
+		initialized, err := initializeRange(ctx, r)
 		if err != nil {
 			return nil, fmt.Errorf("updating range for tree id %d: %w", r.TreeID, err)
 		}
-		ranges[i] = r
+		if initialized.SigningConfig.SigningSchemeOrKeyPath != signer.MemoryScheme {
+			signerCache[signerCacheKey(initialized.SigningConfig)] = initializedSigner{
+				signer:    initialized.Signer,
+				pemPubKey: initialized.PemPubKey,
+				logID:     initialized.LogID,
+			}
+		}
+		ranges[i] = initialized
 	}
 
 	return &LogRanges{
 		inactive: ranges,
 		active:   activeLog,
 	}, nil
+}
+
+// signerCacheKey normalizes a SigningConfig to only the fields that affect
+// signer construction for its scheme, so unrelated global CLI flags do not
+// prevent reusing an identical signer across shards.
+func signerCacheKey(sc signer.SigningConfig) signer.SigningConfig {
+	switch {
+	case sc.IsGCPKMS():
+		return signer.SigningConfig{
+			SigningSchemeOrKeyPath: sc.SigningSchemeOrKeyPath,
+			GCPKMSRetries:          sc.GCPKMSRetries,
+			GCPKMSTimeout:          sc.GCPKMSTimeout,
+		}
+	case sc.SigningSchemeOrKeyPath == signer.TinkScheme:
+		return signer.SigningConfig{
+			SigningSchemeOrKeyPath: sc.SigningSchemeOrKeyPath,
+			TinkKEKURI:             sc.TinkKEKURI,
+			TinkKeysetPath:         sc.TinkKeysetPath,
+		}
+	case sc.IsKMS():
+		return signer.SigningConfig{
+			SigningSchemeOrKeyPath: sc.SigningSchemeOrKeyPath,
+		}
+	default:
+		return signer.SigningConfig{
+			SigningSchemeOrKeyPath: sc.SigningSchemeOrKeyPath,
+			FileSignerPassword:     sc.FileSignerPassword,
+		}
+	}
 }
 
 // CompleteInitialization populates the tree length for all inactive shards.
@@ -148,6 +244,9 @@ func initializeRange(ctx context.Context, r LogRange) (LogRange, error) {
 	if r.SigningConfig.IsUnset() {
 		return LogRange{}, fmt.Errorf("signing config not set, unable to initialize shard signer")
 	}
+	if err := r.SigningConfig.Validate(); err != nil {
+		return LogRange{}, fmt.Errorf("invalid signing config: %w", err)
+	}
 
 	// Initialize shard signer
 	s, err := signer.New(ctx, r.SigningConfig.SigningSchemeOrKeyPath, r.SigningConfig.FileSignerPassword,
@@ -193,7 +292,7 @@ func (l *LogRanges) ResolveVirtualIndex(index int) (int64, int64) {
 }
 
 func (l *LogRanges) NoInactive() bool {
-	return l.inactive == nil
+	return len(l.inactive) == 0
 }
 
 // AllShards returns all shards, starting with the active shard and then the inactive shards
