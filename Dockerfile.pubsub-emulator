@@ -1,3 +1,3 @@
 # gcloud sdk for pubsub emulator with netcat added for the startup health check
-FROM gcr.io/google.com/cloudsdktool/google-cloud-cli:594.0.1-emulators@sha256:17b4e7f940db19984c051a321c32f57bf679cb7148835fd16ddc7ce2908a70d8
+FROM gcr.io/google.com/cloudsdktool/google-cloud-cli:595.0.0-emulators@sha256:dcf12ce8d8e52a236200ca891e4d3076d938962897147bb82f2a642336cc3fc8
 RUN apt-get update -y && apt-get install -y netcat-traditional
