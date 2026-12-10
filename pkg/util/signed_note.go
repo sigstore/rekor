@@ -21,10 +21,8 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
-	"crypto/elliptic"
 	"crypto/rsa"
 	"crypto/sha256"
-	"crypto/sha512"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/binary"
@@ -35,7 +33,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/sigstore/sigstore/pkg/signature"
-	"github.com/sigstore/sigstore/pkg/signature/options"
 	"golang.org/x/mod/sumdb/note"
 )
 
@@ -74,8 +71,7 @@ func (s *SignedNote) Sign(identity string, signer signature.Signer, opts signatu
 }
 
 // Verify checks that one of the signatures can be successfully verified using
-// the supplied public key. It uses SHA-384 for ECDSA P-384, SHA-256 for
-// other ECDSA curves and RSA, and the original message for Ed25519.
+// the supplied public key.
 func (s SignedNote) Verify(verifier signature.Verifier) bool {
 	if len(s.Signatures) == 0 {
 		return false
@@ -92,15 +88,6 @@ func (s SignedNote) Verify(verifier signature.Verifier) bool {
 		return false
 	}
 
-	var digest []byte
-	if ecdsaKey, ok := pk.(*ecdsa.PublicKey); ok && ecdsaKey.Curve == elliptic.P384() {
-		sum := sha512.Sum384(msg)
-		digest = sum[:]
-	} else {
-		sum := sha256.Sum256(msg)
-		digest = sum[:]
-	}
-
 	for _, s := range s.Signatures {
 		sigBytes, err := base64.StdEncoding.DecodeString(s.Base64)
 		if err != nil {
@@ -111,16 +98,13 @@ func (s SignedNote) Verify(verifier signature.Verifier) bool {
 			return false
 		}
 
-		opts := []signature.VerifyOption{}
 		switch pk.(type) {
-		case *rsa.PublicKey, *ecdsa.PublicKey:
-			opts = append(opts, options.WithDigest(digest))
-		case ed25519.PublicKey:
+		case *rsa.PublicKey, *ecdsa.PublicKey, ed25519.PublicKey:
 			break
 		default:
 			return false
 		}
-		if err := verifier.VerifySignature(bytes.NewReader(sigBytes), bytes.NewReader(msg), opts...); err != nil {
+		if err := verifier.VerifySignature(bytes.NewReader(sigBytes), bytes.NewReader(msg)); err != nil {
 			return false
 		}
 	}
