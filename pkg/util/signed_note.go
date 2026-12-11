@@ -33,7 +33,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/sigstore/sigstore/pkg/signature"
-	"github.com/sigstore/sigstore/pkg/signature/options"
 	"golang.org/x/mod/sumdb/note"
 )
 
@@ -72,14 +71,13 @@ func (s *SignedNote) Sign(identity string, signer signature.Signer, opts signatu
 }
 
 // Verify checks that one of the signatures can be successfully verified using
-// the supplied public key
+// the supplied public key.
 func (s SignedNote) Verify(verifier signature.Verifier) bool {
 	if len(s.Signatures) == 0 {
 		return false
 	}
 
 	msg := []byte(s.Note)
-	digest := sha256.Sum256(msg)
 
 	pk, err := verifier.PublicKey()
 	if err != nil {
@@ -100,16 +98,13 @@ func (s SignedNote) Verify(verifier signature.Verifier) bool {
 			return false
 		}
 
-		opts := []signature.VerifyOption{}
 		switch pk.(type) {
-		case *rsa.PublicKey, *ecdsa.PublicKey:
-			opts = append(opts, options.WithDigest(digest[:]))
-		case ed25519.PublicKey:
+		case *rsa.PublicKey, *ecdsa.PublicKey, ed25519.PublicKey:
 			break
 		default:
 			return false
 		}
-		if err := verifier.VerifySignature(bytes.NewReader(sigBytes), bytes.NewReader(msg), opts...); err != nil {
+		if err := verifier.VerifySignature(bytes.NewReader(sigBytes), bytes.NewReader(msg)); err != nil {
 			return false
 		}
 	}

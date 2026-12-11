@@ -353,6 +353,42 @@ func TestSigningRoundtripCheckpoint(t *testing.T) {
 	}
 }
 
+func TestSignedNoteVerifyP384(t *testing.T) {
+	signerVerifier, _, err := signature.NewECDSASignerVerifier(elliptic.P384(), rand.Reader, crypto.SHA384)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sn := SignedNote{Note: "signed note\n"}
+	if _, err := sn.Sign("someone", signerVerifier, options.WithContext(context.Background())); err != nil {
+		t.Fatal(err)
+	}
+	if !sn.Verify(signerVerifier) {
+		t.Fatal("failed to verify a P-384 note signed with SHA-384")
+	}
+	sn.Note = "modified note\n"
+	if sn.Verify(signerVerifier) {
+		t.Fatal("verified a modified note")
+	}
+}
+
+func TestSignedNoteVerifyP521(t *testing.T) {
+	signerVerifier, _, err := signature.NewECDSASignerVerifier(elliptic.P521(), rand.Reader, crypto.SHA512)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sn := SignedNote{Note: "signed note\n"}
+	if _, err := sn.Sign("someone", signerVerifier, options.WithContext(context.Background())); err != nil {
+		t.Fatal(err)
+	}
+	if !sn.Verify(signerVerifier) {
+		t.Fatal("failed to verify a P-521 note signed with SHA-512")
+	}
+	sn.Note = "modified note\n"
+	if sn.Verify(signerVerifier) {
+		t.Fatal("verified a modified note")
+	}
+}
+
 func TestInvalidSigVerification(t *testing.T) {
 	ecdsaKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	pubKeyHash, _ := getPublicKeyHash(ecdsaKey.Public())
