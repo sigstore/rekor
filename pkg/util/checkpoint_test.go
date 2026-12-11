@@ -381,7 +381,7 @@ func TestSignedNoteVerifyP521(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !sn.Verify(signerVerifier) {
-		t.Fatal("failed to verify a P-512 note signed with SHA-512")
+		t.Fatal("failed to verify a P-521 note signed with SHA-512")
 	}
 	sn.Note = "modified note\n"
 	if sn.Verify(signerVerifier) {
