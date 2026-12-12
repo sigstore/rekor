@@ -152,6 +152,19 @@ func TestCrossFieldValidation(t *testing.T) {
 			expectCanonicalizeSuccess:    false,
 			expectValidationErrorMessage: "tsr verification error",
 		},
+		{
+			caseDesc: "invalid obj - trailing data",
+			entry: V001Entry{
+				Rfc3161Obj: models.Rfc3161V001Schema{
+					Tsr: &models.Rfc3161V001SchemaTsr{
+						Content: p(tTrailingData(tsrBytes)),
+					},
+				},
+			},
+			expectUnmarshalSuccess:       false,
+			expectCanonicalizeSuccess:    false,
+			expectValidationErrorMessage: "trailing data after timestamp response",
+		},
 	}
 
 	for _, tc := range testCases {
@@ -254,6 +267,10 @@ func tBadContent(t *testing.T, bytes []byte) []byte {
 		return b
 	}
 	return nil
+}
+
+func tTrailingData(tsr []byte) []byte {
+	return append(append([]byte{}, tsr...), 'A')
 }
 
 func p(b []byte) *strfmt.Base64 {

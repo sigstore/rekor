@@ -200,9 +200,14 @@ func (v V001Entry) validate() error {
 		return fmt.Errorf("tsr exceeds maximum allowed size (10kB)")
 	}
 	var tsr pkcs9.TimeStampResp
-	_, err = asn1.Unmarshal(b, &tsr)
+	rest, err := asn1.Unmarshal(b, &tsr)
 	if err != nil {
 		return err
+	}
+	// Canonicalize stores content verbatim, so bytes past the TimeStampResp
+	// would be logged and hashed without ever being validated.
+	if len(rest) != 0 {
+		return errors.New("trailing data after timestamp response")
 	}
 	if tsr.Status.Status != pkcs9.StatusGranted && tsr.Status.Status != pkcs9.StatusGrantedWithMods {
 		return fmt.Errorf("tsr status not granted: %v", tsr.Status.Status)
