@@ -138,9 +138,11 @@ func (s Signature) Verify(r io.Reader, _ any, _ ...sigsig.VerifyOption) error {
 
 // PublicKey Public Key contained in cert inside PKCS7 bundle
 type PublicKey struct {
-	key     crypto.PublicKey
-	certs   []*x509.Certificate
-	rawCert []byte
+	key   crypto.PublicKey
+	certs []*x509.Certificate
+	// cert is the certificate named by the bundle's SignerInfo, which is the
+	// certificate SignedData.Verify checks the signature against
+	cert *x509.Certificate
 }
 
 // NewPublicKey implements the pki.PublicKey interface
@@ -170,21 +172,32 @@ func NewPublicKey(r io.Reader) (*PublicKey, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, cert := range certs {
-		return &PublicKey{key: cert.PublicKey, certs: certs, rawCert: cert.Raw}, nil
+	if len(certs) == 0 {
+		return nil, errors.New("unable to extract public key from certificate inside PKCS7 bundle")
 	}
-	return nil, errors.New("unable to extract public key from certificate inside PKCS7 bundle")
+	// certificates is an ASN.1 SET and may hold a chain or any other
+	// certificate the bundle carries, so its order says nothing about which
+	// one signed. SignerInfo names that certificate by issuer and serial, and
+	// SignedData.Verify resolves it the same way.
+	if len(pkcs7.Content.SignerInfos) == 0 {
+		return nil, errors.New("no signer information inside PKCS7 bundle")
+	}
+	cert, err := pkcs7.Content.SignerInfos[0].FindCertificate(certs)
+	if err != nil {
+		return nil, err
+	}
+	return &PublicKey{key: cert.PublicKey, certs: certs, cert: cert}, nil
 }
 
 // CanonicalValue implements the pki.PublicKey interface
 func (k PublicKey) CanonicalValue() ([]byte, error) {
-	if k.rawCert == nil {
+	if k.cert == nil {
 		return nil, errors.New("PKCS7 public key has not been initialized")
 	}
-	//TODO: should we export the entire cert chain, not just the first one?
+	//TODO: should we export the entire cert chain, not just the signer's?
 	p := pem.Block{
 		Type:  "CERTIFICATE",
-		Bytes: k.rawCert,
+		Bytes: k.cert.Raw,
 	}
 
 	var buf bytes.Buffer
@@ -197,14 +210,13 @@ func (k PublicKey) CanonicalValue() ([]byte, error) {
 // EmailAddresses implements the pki.PublicKey interface
 func (k PublicKey) EmailAddresses() []string {
 	var names []string
-	// Get email address from Subject name in raw cert.
-	cert, err := x509.ParseCertificate(k.rawCert)
-	if err != nil {
+	if k.cert == nil {
 		// This should not happen from a valid PublicKey, but fail gracefully.
 		return names
 	}
 
-	for _, name := range cert.Subject.Names {
+	// Get email address from Subject name in the signer's cert.
+	for _, name := range k.cert.Subject.Names {
 		if name.Type.Equal(EmailAddressOID) {
 			if v, ok := name.Value.(string); ok {
 				names = append(names, strings.ToLower(v))
@@ -219,21 +231,16 @@ func (k PublicKey) EmailAddresses() []string {
 func (k PublicKey) Subjects() []string {
 	// combine identities in the subject and SANs
 	identities := k.EmailAddresses()
-	if len(k.certs) == 0 {
+	if k.cert == nil {
 		return identities
 	}
-	cert, err := x509.ParseCertificate(k.certs[0].Raw)
-	if err != nil {
-		// This should not happen from a valid PublicKey, but fail gracefully.
-		return identities
-	}
-	identities = append(identities, cryptoutils.GetSubjectAlternateNames(cert)...)
+	identities = append(identities, cryptoutils.GetSubjectAlternateNames(k.cert)...)
 	return identities
 }
 
 // Identities implements the pki.PublicKey interface
 func (k PublicKey) Identities() ([]identity.Identity, error) {
-	if k.key == nil || len(k.certs) == 0 {
+	if k.key == nil || k.cert == nil || len(k.certs) == 0 {
 		return nil, errors.New("PKCS7 public key has not been initialized")
 	}
 	// pkcs7 structure may contain both a key and certificate chain
@@ -242,10 +249,10 @@ func (k PublicKey) Identities() ([]identity.Identity, error) {
 		return nil, err
 	}
 	keyDigest := sha256.Sum256(pkixKey)
-	certDigest := sha256.Sum256(k.certs[0].Raw)
+	certDigest := sha256.Sum256(k.cert.Raw)
 	return []identity.Identity{{
-		Crypto:      k.certs[0],
-		Raw:         k.certs[0].Raw,
+		Crypto:      k.cert,
+		Raw:         k.cert.Raw,
 		Fingerprint: hex.EncodeToString(certDigest[:]),
 	}, {
 		Crypto:      k.key,

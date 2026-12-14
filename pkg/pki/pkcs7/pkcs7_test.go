@@ -19,15 +19,22 @@ package pkcs7
 import (
 	"bytes"
 	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/asn1"
 	"encoding/base64"
 	"encoding/hex"
+	"math/big"
 	"net/url"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sassoftware/relic/v8/lib/pkcs7"
 	"github.com/sigstore/rekor/pkg/pki/identity"
@@ -525,5 +532,121 @@ A6ydFG8HXGWcnVVIVQ==
 				t.Fatalf("key fingerprints did not match, expected %v, got %v", expectedID.Fingerprint, ids[1].Fingerprint)
 			}
 		})
+	}
+}
+
+// certWithSerial mints a certificate that is not the signer's. The serial
+// number differs from the one testutils.GenerateLeafCert hardcodes so that
+// SignerInfo still names the signer unambiguously.
+func certWithSerial(t *testing.T, email string, serial int64, parent *x509.Certificate, parentPriv crypto.Signer) *x509.Certificate {
+	t.Helper()
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("error generating key: %v", err)
+	}
+	template := &x509.Certificate{
+		SerialNumber:   big.NewInt(serial),
+		EmailAddresses: []string{email},
+		NotBefore:      time.Now().Add(-1 * time.Minute),
+		NotAfter:       time.Now().Add(time.Hour),
+		KeyUsage:       x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:    []x509.ExtKeyUsage{x509.ExtKeyUsageCodeSigning},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, parent, &priv.PublicKey, parentPriv)
+	if err != nil {
+		t.Fatalf("error creating certificate: %v", err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatalf("error parsing certificate: %v", err)
+	}
+	return cert
+}
+
+func TestNewPublicKeyUsesSignerCertificate(t *testing.T) {
+	content := []byte{1, 2, 3, 4}
+	signerURI, _ := url.Parse("https://github.com/sigstore/rekor/.github/workflows/sign.yml@refs/heads/main")
+	rootCert, rootKey, err := testutils.GenerateRootCa()
+	if err != nil {
+		t.Fatalf("error generating root ca: %v", err)
+	}
+	signerCert, signerKey, err := testutils.GenerateLeafCert("signer@example.com", "oidc-issuer", signerURI, rootCert, rootKey)
+	if err != nil {
+		t.Fatalf("error generating leaf cert: %v", err)
+	}
+	otherCert := certWithSerial(t, "unrelated@example.com", 2, rootCert, rootKey)
+
+	b := pkcs7.NewBuilder(signerKey, []*x509.Certificate{signerCert}, crypto.SHA256)
+	if err := b.SetContentData(content); err != nil {
+		t.Fatalf("error setting content data in pkcs7: %v", err)
+	}
+	s, err := b.Sign()
+	if err != nil {
+		t.Fatalf("error signing pkcs7: %v", err)
+	}
+	pkcs7bytes, err := s.Marshal()
+	if err != nil {
+		t.Fatalf("error marshalling pkcs7: %v", err)
+	}
+
+	// certificates is an ASN.1 SET, so an uploader can put an unrelated
+	// certificate ahead of the signer's without disturbing the signature
+	psd, err := pkcs7.Unmarshal(pkcs7bytes)
+	if err != nil {
+		t.Fatalf("error unmarshalling pkcs7: %v", err)
+	}
+	certSet := make(pkcs7.RawCertificates, 0, len(psd.Content.Certificates)+1)
+	certSet = append(certSet, asn1.RawValue{FullBytes: otherCert.Raw})
+	certSet = append(certSet, psd.Content.Certificates...)
+	psd.Content.Certificates = certSet
+	reordered, err := psd.Marshal()
+	if err != nil {
+		t.Fatalf("error marshalling reordered pkcs7: %v", err)
+	}
+
+	pub, err := NewPublicKey(bytes.NewReader(reordered))
+	if err != nil {
+		t.Fatalf("error parsing public key: %v", err)
+	}
+
+	// the reordered bundle still verifies, so nothing else rejects it
+	sig, err := NewSignature(bytes.NewReader(reordered))
+	if err != nil {
+		t.Fatalf("error parsing signature: %v", err)
+	}
+	if err := sig.Verify(bytes.NewReader(content), pub); err != nil {
+		t.Fatalf("reordered bundle no longer verifies: %v", err)
+	}
+
+	canonical, err := pub.CanonicalValue()
+	if err != nil {
+		t.Fatalf("error getting canonical value: %v", err)
+	}
+	signerPEM, err := cryptoutils.MarshalCertificateToPEM(signerCert)
+	if err != nil {
+		t.Fatalf("error marshalling signer certificate: %v", err)
+	}
+	if !bytes.Equal(canonical, signerPEM) {
+		t.Error("canonical value is not the certificate that signed")
+	}
+
+	subs := pub.Subjects()
+	if !slices.Contains(subs, "signer@example.com") {
+		t.Errorf("subjects do not include the signer, got %v", subs)
+	}
+	if slices.Contains(subs, "unrelated@example.com") {
+		t.Errorf("subjects include a certificate that signed nothing, got %v", subs)
+	}
+
+	ids, err := pub.Identities()
+	if err != nil {
+		t.Fatalf("error getting identities: %v", err)
+	}
+	cert, ok := ids[0].Crypto.(*x509.Certificate)
+	if !ok {
+		t.Fatalf("expected a certificate identity, got %T", ids[0].Crypto)
+	}
+	if !cert.Equal(signerCert) {
+		t.Error("identity is not the certificate that signed")
 	}
 }
