@@ -737,49 +737,31 @@ func TestDecodeEntryProposedContentVerifiers(t *testing.T) {
 }
 
 func TestV001Entry_RejectsNonStandardBase64Signature(t *testing.T) {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	der, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pub := pem.EncodeToMemory(&pem.Block{
-		Bytes: der,
-		Type:  "PUBLIC KEY",
-	})
-
-	// Sign until the standard base64 signature contains '+' or '/' so the
-	// URL-safe encoding is guaranteed to contain '-' or '_'.
-	var stdEnv *dsse.Envelope
-	var rawSig []byte
-	for i := range 100 {
-		cand := envelope(t, key, []byte(fmt.Sprintf("payload-%d", i)))
-		if strings.ContainsAny(cand.Signatures[0].Sig, "+/") {
-			rawSig, err = base64.StdEncoding.DecodeString(cand.Signatures[0].Sig)
-			if err != nil {
-				t.Fatal(err)
-			}
-			stdEnv = cand
-			break
-		}
-	}
-	if stdEnv == nil {
-		t.Fatal("failed to generate signature containing '+' or '/'")
-	}
+	// Pre-generated ECDSA P-256 public key and valid DSSE signature over
+	// "test payload" whose standard base64 encoding contains both '+' and '/'.
+	pub := []byte(`-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEewCsOOlRNo/Zw5vJKjZYmMxA08dY
+P/K7lvWVeRzAftvXCYXfx4fxgS/tECPa8lVpadN3kmtdI4Ldn4+otmUJ0Q==
+-----END PUBLIC KEY-----
+`)
+	const (
+		payloadType = "application/vnd.in-toto+json"
+		payload     = "dGVzdCBwYXlsb2Fk" // "test payload"
+		stdSig      = "MEUCIC2rWciCOvspbbwNHW+iPJjlB69RcWjXaZ9QNrfB7r/vAiEA9mJKqlmrS/1hcaGfWbPgQrO0KTFowf1y4MCMeeRsot8="
+		urlSig      = "MEUCIC2rWciCOvspbbwNHW-iPJjlB69RcWjXaZ9QNrfB7r_vAiEA9mJKqlmrS_1hcaGfWbPgQrO0KTFowf1y4MCMeeRsot8="
+	)
 
 	makeProposed := func(t *testing.T, sig string) models.ProposedEntry {
 		t.Helper()
-		envCopy := &dsse.Envelope{
-			PayloadType: stdEnv.PayloadType,
-			Payload:     stdEnv.Payload,
-			Signatures:  []dsse.Signature{{KeyID: stdEnv.Signatures[0].KeyID, Sig: sig}},
+		env := &dsse.Envelope{
+			PayloadType: payloadType,
+			Payload:     payload,
+			Signatures:  []dsse.Signature{{Sig: sig}},
 		}
 		raw, err := json.Marshal(&models.DSSE{
 			APIVersion: new(APIVERSION),
 			Spec: &models.DSSEV001Schema{
-				ProposedContent: createRekorEnvelope(envCopy, [][]byte{pub}),
+				ProposedContent: createRekorEnvelope(env, [][]byte{pub}),
 			},
 		})
 		if err != nil {
@@ -793,7 +775,7 @@ func TestV001Entry_RejectsNonStandardBase64Signature(t *testing.T) {
 	}
 
 	t.Run("standard base64 accepted and round-trips", func(t *testing.T) {
-		e, err := types.CreateVersionedEntry(makeProposed(t, stdEnv.Signatures[0].Sig))
+		e, err := types.CreateVersionedEntry(makeProposed(t, stdSig))
 		if err != nil {
 			t.Fatalf("unexpected error creating entry: %v", err)
 		}
@@ -811,17 +793,12 @@ func TestV001Entry_RejectsNonStandardBase64Signature(t *testing.T) {
 	})
 
 	t.Run("url-safe base64 rejected on write", func(t *testing.T) {
-		urlSig := base64.URLEncoding.EncodeToString(rawSig)
-		if !strings.ContainsAny(urlSig, "-_") {
-			t.Fatalf("expected url-safe signature to contain '-' or '_', got %q", urlSig)
-		}
 		if _, err := types.CreateVersionedEntry(makeProposed(t, urlSig)); err == nil {
 			t.Fatalf("expected error for url-safe base64 signature %q", urlSig)
 		}
 	})
 
 	t.Run("embedded newline in base64 rejected on write", func(t *testing.T) {
-		stdSig := stdEnv.Signatures[0].Sig
 		nlSig := stdSig[:8] + "\n" + stdSig[8:]
 		if _, err := types.CreateVersionedEntry(makeProposed(t, nlSig)); err == nil {
 			t.Fatalf("expected error for base64 signature with embedded newline")
