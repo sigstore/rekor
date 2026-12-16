@@ -17,7 +17,6 @@ limitations under the License.
 package signer
 
 import (
-	"crypto"
 	"fmt"
 
 	"github.com/sigstore/sigstore/pkg/signature"
@@ -35,7 +34,7 @@ func NewFile(keyPath, keyPass string) (*File, error) {
 		return nil, fmt.Errorf("file: provide a valid signer, %s is not valid: %w", keyPath, err)
 	}
 
-	signer, err := signature.LoadSignerVerifier(opaqueKey, crypto.SHA256)
+	signer, err := signature.LoadDefaultSignerVerifier(opaqueKey)
 	if err != nil {
 		return nil, fmt.Errorf(`file: loaded private key from %s can't be used to sign: %w`, keyPath, err)
 	}
