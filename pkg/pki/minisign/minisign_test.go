@@ -19,11 +19,13 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"io"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -407,5 +409,79 @@ func TestVerifySignature(t *testing.T) {
 
 	if err := validSig.Verify(bytes.NewReader([]byte("irrelevant")), &emptyKey); err == nil {
 		t.Errorf("expected error when using empty key to verify")
+	}
+}
+
+func TestRejectSLHDSA(t *testing.T) {
+	// Valid SLH-DSA-SHA2-128s public key (algorithm "SL", 8-byte key ID, 32-byte key).
+	slhPubB64 := base64.StdEncoding.EncodeToString(append([]byte("SL"), make([]byte, 40)...))
+	slhPubFile := "untrusted comment: minisign2 public key\n" + slhPubB64 + "\n"
+
+	// Confirm go-minisign itself parses these SLH-DSA keys, while Rekor rejects them.
+	if _, err := minisign.DecodePublicKey(slhPubFile); err != nil {
+		t.Fatalf("expected go-minisign to decode SLH-DSA public key file: %v", err)
+	}
+	if _, err := minisign.NewPublicKey(slhPubB64); err != nil {
+		t.Fatalf("expected go-minisign to decode standalone SLH-DSA public key: %v", err)
+	}
+
+	if _, err := NewPublicKey(strings.NewReader(slhPubFile)); err == nil {
+		t.Error("expected NewPublicKey to reject SLH-DSA public key file")
+	}
+	if _, err := NewPublicKey(strings.NewReader(slhPubB64)); err == nil {
+		t.Error("expected NewPublicKey to reject standalone SLH-DSA public key")
+	}
+
+	// Valid 3-line SLH-DSA (.minisig2) signature (algorithm "SL", 8-byte key ID, 7856-byte sig).
+	slhSigPayload := base64.StdEncoding.EncodeToString(append([]byte("SL"), make([]byte, 8+7856)...))
+	slhSigFile := "untrusted comment: signature from minisign2 secret key\n" + slhSigPayload + "\ntrusted comment: timestamp:0\n"
+
+	if _, err := minisign.DecodeSignature(slhSigFile); err != nil {
+		t.Fatalf("expected go-minisign to decode SLH-DSA signature: %v", err)
+	}
+	if _, err := NewSignature(strings.NewReader(slhSigFile)); err == nil {
+		t.Error("expected NewSignature to reject SLH-DSA signature")
+	}
+
+	// Signify-shaped 2-line signature with unsupported "SL" algorithm.
+	signifySLSig := "untrusted comment: verify\n" + base64.StdEncoding.EncodeToString(append([]byte("SL"), make([]byte, 8+ed25519.SignatureSize)...)) + "\n"
+	if _, err := NewSignature(strings.NewReader(signifySLSig)); err == nil {
+		t.Error("expected NewSignature to reject 2-line signature with SL algorithm")
+	}
+
+	// Defense in depth: Verify must reject SLH-DSA Signature/PublicKey structs directly.
+	edKeyFile, err := os.Open("testdata/minisign.pub")
+	if err != nil {
+		t.Fatalf("cannot open testdata/minisign.pub: %v", err)
+	}
+	defer edKeyFile.Close()
+	edKey, err := NewPublicKey(edKeyFile)
+	if err != nil {
+		t.Fatalf("unexpected error reading Ed25519 key: %v", err)
+	}
+
+	edSigFile, err := os.Open("testdata/hello_world.txt.minisig")
+	if err != nil {
+		t.Fatalf("cannot open testdata/hello_world.txt.minisig: %v", err)
+	}
+	defer edSigFile.Close()
+	edSig, err := NewSignature(edSigFile)
+	if err != nil {
+		t.Fatalf("unexpected error reading Ed25519 sig: %v", err)
+	}
+
+	slhSigStruct := Signature{signature: &minisign.Signature{
+		SignatureAlgorithm: [2]byte{'S', 'L'},
+		Signature:          make([]byte, 7856),
+	}}
+	if err := slhSigStruct.Verify(strings.NewReader("hello"), edKey); err == nil {
+		t.Error("expected Verify to reject SLH-DSA signature")
+	}
+
+	slhKeyStruct := &PublicKey{key: &minisign.PublicKey{
+		SignatureAlgorithm: [2]byte{'S', 'L'},
+	}}
+	if err := edSig.Verify(strings.NewReader("hello"), slhKeyStruct); err == nil {
+		t.Error("expected Verify to reject SLH-DSA public key")
 	}
 }
