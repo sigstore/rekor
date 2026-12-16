@@ -956,3 +956,282 @@ func logRangeEqual(t *testing.T, expected, got LogRange) {
 		t.Fatalf("expected log ID %v, got %v", expected.LogID, got.LogID)
 	}
 }
+
+func TestNewLogRanges_SignerReuseAndMemory(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("memory active signer inherited when inactive signingConfig unset", func(t *testing.T) {
+		file := filepath.Join(t.TempDir(), "sharding-config.yaml")
+		require.NoError(t, os.WriteFile(file, []byte("- treeID: 1\n- treeID: 2\n"), 0o600))
+
+		got, err := NewLogRanges(ctx, file, 10, signer.SigningConfig{SigningSchemeOrKeyPath: signer.MemoryScheme})
+		require.NoError(t, err)
+
+		active := got.GetActive()
+		require.Len(t, got.GetInactive(), 2)
+		for _, in := range got.GetInactive() {
+			require.Same(t, active.Signer, in.Signer)
+			require.Equal(t, active.PemPubKey, in.PemPubKey)
+			require.Equal(t, active.LogID, in.LogID)
+			require.Equal(t, active.SigningConfig, in.SigningConfig)
+		}
+	})
+
+	t.Run("explicit memory signingConfig creates distinct signer per shard", func(t *testing.T) {
+		contents := `
+- treeID: 1
+  signingConfig:
+    signingSchemeOrKeyPath: memory
+- treeID: 2
+  signingConfig:
+    signingSchemeOrKeyPath: memory
+`
+		file := filepath.Join(t.TempDir(), "sharding-config.yaml")
+		require.NoError(t, os.WriteFile(file, []byte(contents), 0o600))
+
+		got, err := NewLogRanges(ctx, file, 10, signer.SigningConfig{SigningSchemeOrKeyPath: signer.MemoryScheme})
+		require.NoError(t, err)
+
+		active := got.GetActive()
+		in := got.GetInactive()
+		require.Len(t, in, 2)
+		require.NotEqual(t, active.LogID, in[0].LogID)
+		require.NotEqual(t, active.LogID, in[1].LogID)
+		require.NotEqual(t, in[0].LogID, in[1].LogID)
+		require.NotEqual(t, active.PemPubKey, in[0].PemPubKey)
+		require.NotEqual(t, in[0].PemPubKey, in[1].PemPubKey)
+	})
+
+	t.Run("non-memory signers are reused for inherited and identical explicit configs", func(t *testing.T) {
+		activeKeyPath, _, _, activeLogID := initializeSigner(t)
+		sharedInactiveKeyPath, _, _, sharedInactiveLogID := initializeSigner(t)
+
+		contents := fmt.Sprintf(`
+- treeID: 1
+- treeID: 2
+  signingConfig:
+    signingSchemeOrKeyPath: '%s'
+- treeID: 3
+  signingConfig:
+    signingSchemeOrKeyPath: '%s'
+- treeID: 4
+  signingConfig:
+    signingSchemeOrKeyPath: '%s'
+`, activeKeyPath, sharedInactiveKeyPath, sharedInactiveKeyPath)
+		file := filepath.Join(t.TempDir(), "sharding-config.yaml")
+		require.NoError(t, os.WriteFile(file, []byte(contents), 0o600))
+
+		// Include unrelated GCP KMS flags on the active config to ensure cache key
+		// normalization still reuses the active file signer for treeID 2.
+		activeSC := signer.SigningConfig{
+			SigningSchemeOrKeyPath: activeKeyPath,
+			GCPKMSRetries:          3,
+			GCPKMSTimeout:          5,
+		}
+		got, err := NewLogRanges(ctx, file, 10, activeSC)
+		require.NoError(t, err)
+
+		active := got.GetActive()
+		in := got.GetInactive()
+		require.Len(t, in, 4)
+
+		// Tree 1 inherited active signer.
+		require.Same(t, active.Signer, in[0].Signer)
+		require.Equal(t, activeLogID, in[0].LogID)
+
+		// Tree 2 explicitly named the same key path as active; reuses active signer.
+		require.Same(t, active.Signer, in[1].Signer)
+		require.Equal(t, activeLogID, in[1].LogID)
+
+		// Trees 3 and 4 share the same custom inactive key; reuse one signer instance.
+		require.NotSame(t, active.Signer, in[2].Signer)
+		require.Same(t, in[2].Signer, in[3].Signer)
+		require.Equal(t, sharedInactiveLogID, in[2].LogID)
+		require.Equal(t, sharedInactiveLogID, in[3].LogID)
+	})
+}
+
+func TestNewLogRanges_Validation(t *testing.T) {
+	ctx := context.Background()
+	activeSC := signer.SigningConfig{SigningSchemeOrKeyPath: signer.MemoryScheme}
+
+	tests := []struct {
+		name         string
+		activeTreeID int64
+		configYAML   string
+		wantErrSub   string
+	}{
+		{
+			name:         "negative active tree ID",
+			activeTreeID: -1,
+			wantErrSub:   "non-zero active tree ID required",
+		},
+		{
+			name:         "inactive tree ID zero",
+			activeTreeID: 10,
+			configYAML:   "- treeID: 0\n",
+			wantErrSub:   "inactive shard tree ID must be positive",
+		},
+		{
+			name:         "negative inactive tree ID",
+			activeTreeID: 10,
+			configYAML:   "- treeID: -5\n",
+			wantErrSub:   "inactive shard tree ID must be positive",
+		},
+		{
+			name:         "inactive tree ID duplicates active tree ID",
+			activeTreeID: 10,
+			configYAML:   "- treeID: 10\n",
+			wantErrSub:   "duplicates active tree ID",
+		},
+		{
+			name:         "duplicate inactive tree IDs",
+			activeTreeID: 10,
+			configYAML:   "- treeID: 1\n- treeID: 2\n- treeID: 1\n",
+			wantErrSub:   "duplicate inactive shard tree ID 1",
+		},
+		{
+			name:         "partial signing config with only gcpkmsRetries",
+			activeTreeID: 10,
+			configYAML: `
+- treeID: 1
+  signingConfig:
+    gcpkmsRetries: 3
+`,
+			wantErrSub: "signingSchemeOrKeyPath must be set",
+		},
+		{
+			name:         "partial tink signing config missing keyset path",
+			activeTreeID: 10,
+			configYAML: `
+- treeID: 1
+  signingConfig:
+    signingSchemeOrKeyPath: tink
+    tinkKEKURI: gcp-kms://key
+`,
+			wantErrSub: "tink signer requires both tinkKEKURI and tinkKeysetPath",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			path := ""
+			if tc.configYAML != "" {
+				path = filepath.Join(t.TempDir(), "sharding-config.yaml")
+				require.NoError(t, os.WriteFile(path, []byte(tc.configYAML), 0o600))
+			}
+			_, err := NewLogRanges(ctx, path, tc.activeTreeID, activeSC)
+			require.Error(t, err)
+			require.Contains(t, err.Error(), tc.wantErrSub)
+		})
+	}
+
+	t.Run("validates inactive config before initializing active signer", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "sharding-config.yaml")
+		require.NoError(t, os.WriteFile(path, []byte("- treeID: 10\n"), 0o600))
+
+		// Use a nonexistent key path for the active signer; if active initialization
+		// ran first, this would fail with a file-not-found error instead of the
+		// duplicate tree ID validation error.
+		invalidActiveSC := signer.SigningConfig{SigningSchemeOrKeyPath: filepath.Join(t.TempDir(), "missing-key.pem")}
+		_, err := NewLogRanges(ctx, path, 10, invalidActiveSC)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "duplicates active tree ID")
+	})
+
+	t.Run("empty array sharding config reports NoInactive", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "sharding-config.yaml")
+		require.NoError(t, os.WriteFile(path, []byte("[]\n"), 0o600))
+
+		got, err := NewLogRanges(ctx, path, 10, activeSC)
+		require.NoError(t, err)
+		require.True(t, got.NoInactive())
+	})
+}
+
+func TestLogRange_RuntimeFieldsIgnoredOnUnmarshal(t *testing.T) {
+	contents := `
+- treeID: 1
+  PemPubKey: "injected-pem"
+  LogID: "injected-log-id"
+`
+	file := filepath.Join(t.TempDir(), "sharding-config.yaml")
+	require.NoError(t, os.WriteFile(file, []byte(contents), 0o600))
+
+	ranges, err := logRangesFromPath(file)
+	require.NoError(t, err)
+	require.Len(t, ranges, 1)
+	require.Equal(t, int64(1), ranges[0].TreeID)
+	require.Empty(t, ranges[0].PemPubKey)
+	require.Empty(t, ranges[0].LogID)
+	require.Nil(t, ranges[0].Signer)
+}
+
+func TestSignerCacheKey(t *testing.T) {
+	t.Run("gcpkms includes retries and timeout only", func(t *testing.T) {
+		k1 := signerCacheKey(signer.SigningConfig{
+			SigningSchemeOrKeyPath: "gcpkms://projects/p/locations/l/keyRings/r/cryptoKeys/k/cryptoKeyVersions/1",
+			FileSignerPassword:     "ignored",
+			TinkKEKURI:             "ignored",
+			GCPKMSRetries:          3,
+			GCPKMSTimeout:          5,
+		})
+		k2 := signerCacheKey(signer.SigningConfig{
+			SigningSchemeOrKeyPath: "gcpkms://projects/p/locations/l/keyRings/r/cryptoKeys/k/cryptoKeyVersions/1",
+			GCPKMSRetries:          3,
+			GCPKMSTimeout:          5,
+		})
+		k3 := signerCacheKey(signer.SigningConfig{
+			SigningSchemeOrKeyPath: "gcpkms://projects/p/locations/l/keyRings/r/cryptoKeys/k/cryptoKeyVersions/1",
+			GCPKMSRetries:          1,
+			GCPKMSTimeout:          5,
+		})
+		require.Equal(t, k1, k2)
+		require.NotEqual(t, k1, k3)
+	})
+
+	t.Run("tink includes KEK and keyset path only", func(t *testing.T) {
+		k1 := signerCacheKey(signer.SigningConfig{
+			SigningSchemeOrKeyPath: signer.TinkScheme,
+			TinkKEKURI:             "gcp-kms://key",
+			TinkKeysetPath:         "/tmp/keyset.json",
+			GCPKMSRetries:          3,
+		})
+		k2 := signerCacheKey(signer.SigningConfig{
+			SigningSchemeOrKeyPath: signer.TinkScheme,
+			TinkKEKURI:             "gcp-kms://key",
+			TinkKeysetPath:         "/tmp/keyset.json",
+		})
+		require.Equal(t, k1, k2)
+	})
+
+	t.Run("other KMS uses scheme only", func(t *testing.T) {
+		k1 := signerCacheKey(signer.SigningConfig{
+			SigningSchemeOrKeyPath: "awskms:///arn:aws:kms:us-east-1:123:key/abc",
+			GCPKMSRetries:          3,
+			FileSignerPassword:     "ignored",
+		})
+		k2 := signerCacheKey(signer.SigningConfig{
+			SigningSchemeOrKeyPath: "awskms:///arn:aws:kms:us-east-1:123:key/abc",
+		})
+		require.Equal(t, k1, k2)
+	})
+
+	t.Run("file uses path and password only", func(t *testing.T) {
+		k1 := signerCacheKey(signer.SigningConfig{
+			SigningSchemeOrKeyPath: "/path/to/key.pem",
+			FileSignerPassword:     "pw",
+			GCPKMSRetries:          3,
+		})
+		k2 := signerCacheKey(signer.SigningConfig{
+			SigningSchemeOrKeyPath: "/path/to/key.pem",
+			FileSignerPassword:     "pw",
+		})
+		k3 := signerCacheKey(signer.SigningConfig{
+			SigningSchemeOrKeyPath: "/path/to/key.pem",
+			FileSignerPassword:     "other",
+		})
+		require.Equal(t, k1, k2)
+		require.NotEqual(t, k1, k3)
+	})
+}
