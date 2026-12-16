@@ -232,8 +232,8 @@ func (m *SearchLogQuery) validateLogIndexes(formats strfmt.Registry) error {
 	}
 
 	for i := 0; i < len(m.LogIndexes); i++ {
-		if typeutils.IsZero(m.LogIndexes[i]) { // not required
-			continue
+		if m.LogIndexes[i] == nil {
+			return validate.Required("logIndexes"+"."+strconv.Itoa(i), "body", m.LogIndexes[i])
 		}
 
 		if err := validate.MinimumInt("logIndexes"+"."+strconv.Itoa(i), "body", *m.LogIndexes[i], 0, false); err != nil {
