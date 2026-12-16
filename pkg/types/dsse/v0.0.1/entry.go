@@ -322,6 +322,25 @@ func (v *V001Entry) Unmarshal(pe models.ProposedEntry) error {
 		})
 	}
 
+	payloadHash := sha256.Sum256(decodedPayload)
+	dsseObj.PayloadHash = &models.DSSEV001SchemaPayloadHash{
+		Algorithm: conv.Pointer(models.DSSEV001SchemaPayloadHashAlgorithmSha256),
+		Value:     new(hex.EncodeToString(payloadHash[:])),
+	}
+
+	dsseObj.EnvelopeHash = &models.DSSEV001SchemaEnvelopeHash{
+		Algorithm: conv.Pointer(models.DSSEV001SchemaEnvelopeHashAlgorithmSha256),
+		Value:     new(hex.EncodeToString(envelopeHash[:])),
+	}
+
+	// Clear proposedContent and validate the populated canonical fields so any
+	// entry accepted on write is guaranteed to pass schema validation on read
+	// (e.g., standard base64 pattern on signatures[].signature).
+	dsseObj.ProposedContent = nil
+	if err := dsseObj.Validate(strfmt.Default); err != nil {
+		return err
+	}
+
 	// extraction of index keys - done here so we can clear the huge strings from memory
 	if env.PayloadType == in_toto.PayloadType {
 		var extract indexKeyExtract
@@ -355,17 +374,6 @@ func (v *V001Entry) Unmarshal(pe models.ProposedEntry) error {
 		}
 	}
 
-	payloadHash := sha256.Sum256(decodedPayload)
-	dsseObj.PayloadHash = &models.DSSEV001SchemaPayloadHash{
-		Algorithm: conv.Pointer(models.DSSEV001SchemaPayloadHashAlgorithmSha256),
-		Value:     new(hex.EncodeToString(payloadHash[:])),
-	}
-
-	dsseObj.EnvelopeHash = &models.DSSEV001SchemaEnvelopeHash{
-		Algorithm: conv.Pointer(models.DSSEV001SchemaEnvelopeHashAlgorithmSha256),
-		Value:     new(hex.EncodeToString(envelopeHash[:])),
-	}
-
 	// we've gotten through all processing without error, now update the object we're unmarshalling into
 	v.DSSEObj = *dsseObj
 	v.env = env
@@ -373,7 +381,6 @@ func (v *V001Entry) Unmarshal(pe models.ProposedEntry) error {
 
 	// memory optimization: clear huge strings/buffers
 	v.env.Payload = ""
-	v.DSSEObj.ProposedContent = nil
 
 	return nil
 }

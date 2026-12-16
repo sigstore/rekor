@@ -735,3 +735,73 @@ func TestDecodeEntryProposedContentVerifiers(t *testing.T) {
 		}
 	})
 }
+
+func TestV001Entry_RejectsNonStandardBase64Signature(t *testing.T) {
+	// Pre-generated ECDSA P-256 public key and valid DSSE signature over
+	// "test payload" whose standard base64 encoding contains both '+' and '/'.
+	pub := []byte(`-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEewCsOOlRNo/Zw5vJKjZYmMxA08dY
+P/K7lvWVeRzAftvXCYXfx4fxgS/tECPa8lVpadN3kmtdI4Ldn4+otmUJ0Q==
+-----END PUBLIC KEY-----
+`)
+	const (
+		payloadType = "application/vnd.in-toto+json"
+		payload     = "dGVzdCBwYXlsb2Fk" // "test payload"
+		stdSig      = "MEUCIC2rWciCOvspbbwNHW+iPJjlB69RcWjXaZ9QNrfB7r/vAiEA9mJKqlmrS/1hcaGfWbPgQrO0KTFowf1y4MCMeeRsot8="
+		urlSig      = "MEUCIC2rWciCOvspbbwNHW-iPJjlB69RcWjXaZ9QNrfB7r_vAiEA9mJKqlmrS_1hcaGfWbPgQrO0KTFowf1y4MCMeeRsot8="
+	)
+
+	makeProposed := func(t *testing.T, sig string) models.ProposedEntry {
+		t.Helper()
+		env := &dsse.Envelope{
+			PayloadType: payloadType,
+			Payload:     payload,
+			Signatures:  []dsse.Signature{{Sig: sig}},
+		}
+		raw, err := json.Marshal(&models.DSSE{
+			APIVersion: new(APIVERSION),
+			Spec: &models.DSSEV001Schema{
+				ProposedContent: createRekorEnvelope(env, [][]byte{pub}),
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pe, err := models.UnmarshalProposedEntry(bytes.NewReader(raw), runtime.JSONConsumer())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pe
+	}
+
+	t.Run("standard base64 accepted and round-trips", func(t *testing.T) {
+		e, err := types.CreateVersionedEntry(makeProposed(t, stdSig))
+		if err != nil {
+			t.Fatalf("unexpected error creating entry: %v", err)
+		}
+		canonical, err := types.CanonicalizeEntry(context.Background(), e)
+		if err != nil {
+			t.Fatalf("unexpected error canonicalizing entry: %v", err)
+		}
+		pe, err := models.UnmarshalProposedEntry(bytes.NewReader(canonical), runtime.JSONConsumer())
+		if err != nil {
+			t.Fatalf("unexpected error unmarshaling canonical entry: %v", err)
+		}
+		if _, err := types.UnmarshalEntry(pe); err != nil {
+			t.Fatalf("canonical entry failed types.UnmarshalEntry: %v", err)
+		}
+	})
+
+	t.Run("url-safe base64 rejected on write", func(t *testing.T) {
+		if _, err := types.CreateVersionedEntry(makeProposed(t, urlSig)); err == nil {
+			t.Fatalf("expected error for url-safe base64 signature %q", urlSig)
+		}
+	})
+
+	t.Run("embedded newline in base64 rejected on write", func(t *testing.T) {
+		nlSig := stdSig[:8] + "\n" + stdSig[8:]
+		if _, err := types.CreateVersionedEntry(makeProposed(t, nlSig)); err == nil {
+			t.Fatalf("expected error for base64 signature with embedded newline")
+		}
+	})
+}
