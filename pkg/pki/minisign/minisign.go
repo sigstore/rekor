@@ -33,6 +33,11 @@ import (
 	"golang.org/x/crypto/blake2b"
 )
 
+var (
+	algEd25519       = [2]byte{'E', 'd'}
+	algEd25519Hashed = [2]byte{'E', 'D'}
+)
+
 // Signature Signature that follows the minisign standard; supports both minisign and signify generated signatures
 type Signature struct {
 	signature *minisign.Signature
@@ -54,6 +59,7 @@ func NewSignature(r io.Reader) (*Signature, error) {
 	inputString := inputBuffer.String()
 	signature, err := minisign.DecodeSignature(inputString)
 	if err != nil {
+		signature = minisign.Signature{}
 		// try to parse as signify
 		lines := strings.Split(strings.TrimRight(inputString, "\n"), "\n")
 		if len(lines) != 2 {
@@ -63,12 +69,19 @@ func NewSignature(r io.Reader) (*Signature, error) {
 		if b64Err != nil {
 			return nil, errors.New("invalid signature provided: base64 decoding failed")
 		}
-		if len(sigBytes) != len(signature.SignatureAlgorithm)+len(signature.KeyId)+len(signature.Signature) {
+		if len(sigBytes) != len(signature.SignatureAlgorithm)+len(signature.KeyId)+ed25519.SignatureSize {
 			return nil, fmt.Errorf("invalid signature provided: incorrect size %v detected", len(sigBytes))
 		}
 		copy(signature.SignatureAlgorithm[:], sigBytes[0:2])
 		copy(signature.KeyId[:], sigBytes[2:10])
-		copy(signature.Signature[:], sigBytes[10:])
+		signature.Signature = bytes.Clone(sigBytes[10:])
+	}
+
+	if signature.SignatureAlgorithm != algEd25519 && signature.SignatureAlgorithm != algEd25519Hashed {
+		return nil, fmt.Errorf("unsupported minisign signature algorithm: %q", signature.SignatureAlgorithm)
+	}
+	if len(signature.Signature) != ed25519.SignatureSize {
+		return nil, fmt.Errorf("invalid minisign signature length: %d", len(signature.Signature))
 	}
 
 	s.signature = &signature
@@ -86,7 +99,7 @@ func (s Signature) CanonicalValue() ([]byte, error) {
 	if _, err := b64Buf.Write(s.signature.KeyId[:]); err != nil {
 		return nil, fmt.Errorf("error canonicalizing minisign signature: %w", err)
 	}
-	if _, err := b64Buf.Write(s.signature.Signature[:]); err != nil {
+	if _, err := b64Buf.Write(s.signature.Signature); err != nil {
 		return nil, fmt.Errorf("error canonicalizing minisign signature: %w", err)
 	}
 	if _, err := buf.WriteString(base64.StdEncoding.EncodeToString(b64Buf.Bytes())); err != nil {
@@ -100,6 +113,12 @@ func (s Signature) Verify(r io.Reader, k any, opts ...sigsig.VerifyOption) error
 	if s.signature == nil {
 		return errors.New("minisign signature has not been initialized")
 	}
+	if s.signature.SignatureAlgorithm != algEd25519 && s.signature.SignatureAlgorithm != algEd25519Hashed {
+		return fmt.Errorf("unsupported minisign signature algorithm: %q", s.signature.SignatureAlgorithm)
+	}
+	if len(s.signature.Signature) != ed25519.SignatureSize {
+		return fmt.Errorf("invalid minisign signature length: %d", len(s.signature.Signature))
+	}
 
 	key, ok := k.(*PublicKey)
 	if !ok || key == nil {
@@ -108,13 +127,16 @@ func (s Signature) Verify(r io.Reader, k any, opts ...sigsig.VerifyOption) error
 	if key.key == nil {
 		return errors.New("minisign public key has not been initialized")
 	}
+	if key.key.SignatureAlgorithm != algEd25519 {
+		return fmt.Errorf("unsupported minisign public key algorithm: %q", key.key.SignatureAlgorithm)
+	}
 
 	verifier, err := sigsig.LoadED25519Verifier(key.key.PublicKey[:])
 	if err != nil {
 		return err
 	}
 
-	prehashed := s.signature.SignatureAlgorithm[1] == 0x44
+	prehashed := s.signature.SignatureAlgorithm == algEd25519Hashed
 	if prehashed {
 		if r == nil {
 			return errors.New("reading minisign data: reader cannot be nil")
@@ -129,7 +151,7 @@ func (s Signature) Verify(r io.Reader, k any, opts ...sigsig.VerifyOption) error
 		return errors.New("reading minisign data: reader cannot be nil")
 	}
 
-	return verifier.VerifySignature(bytes.NewReader(s.signature.Signature[:]), r, opts...)
+	return verifier.VerifySignature(bytes.NewReader(s.signature.Signature), r, opts...)
 }
 
 // PublicKey Public Key that follows the minisign standard; supports signify and minisign public keys
@@ -158,18 +180,24 @@ func NewPublicKey(r io.Reader) (*PublicKey, error) {
 	// 3. A legacy format we stored of just the key material (no key ID or Algorithm) due to bug fixed in https://github.com/sigstore/rekor/pull/562
 	key, err := minisign.DecodePublicKey(inputString)
 	if err == nil {
+		if key.SignatureAlgorithm != algEd25519 {
+			return nil, fmt.Errorf("unsupported minisign public key algorithm: %q", key.SignatureAlgorithm)
+		}
 		k.key = &key
 		return &k, nil
 	}
 	key, err = minisign.NewPublicKey(inputString)
 	if err == nil {
+		if key.SignatureAlgorithm != algEd25519 {
+			return nil, fmt.Errorf("unsupported minisign public key algorithm: %q", key.SignatureAlgorithm)
+		}
 		k.key = &key
 		return &k, nil
 	}
 
 	if len(inputString) == 32 {
 		k.key = &minisign.PublicKey{
-			SignatureAlgorithm: [2]byte{'E', 'd'},
+			SignatureAlgorithm: algEd25519,
 			KeyId:              [8]byte{},
 		}
 		copy(k.key.PublicKey[:], inputBuffer.Bytes())
