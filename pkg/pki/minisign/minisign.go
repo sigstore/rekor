@@ -130,6 +130,14 @@ func (s Signature) Verify(r io.Reader, k any, opts ...sigsig.VerifyOption) error
 	if key.key.SignatureAlgorithm != algEd25519 {
 		return fmt.Errorf("unsupported minisign public key algorithm: %q", key.key.SignatureAlgorithm)
 	}
+	// The key ID in the signature is what minisign itself matches against the
+	// public key, and CanonicalValue writes it back out, so an unchecked value
+	// is persisted in the entry. Keys stored in the legacy format fixed by #562
+	// carry no key ID, so there is nothing to bind those against.
+	if key.key.KeyId != ([8]byte{}) && key.key.KeyId != s.signature.KeyId {
+		return fmt.Errorf("key ID in signature (%X) does not match the public key provided (%X)",
+			s.signature.KeyId, key.key.KeyId)
+	}
 
 	verifier, err := sigsig.LoadED25519Verifier(key.key.PublicKey[:])
 	if err != nil {

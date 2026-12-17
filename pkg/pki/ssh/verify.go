@@ -16,10 +16,22 @@
 package ssh
 
 import (
+	"bytes"
+	"fmt"
 	"io"
 
 	"golang.org/x/crypto/ssh"
 )
+
+// signingKey returns the key material a signature is actually made with,
+// unwrapping an SSH certificate so that a bare key and the same key inside a
+// certificate compare equal.
+func signingKey(k ssh.PublicKey) ssh.PublicKey {
+	if cert, ok := k.(*ssh.Certificate); ok && cert.Key != nil {
+		return cert.Key
+	}
+	return k
+}
 
 func Verify(message io.Reader, armoredSignature []byte, publicKey []byte) error {
 	decodedSignature, err := Decode(armoredSignature)
@@ -30,6 +42,16 @@ func Verify(message io.Reader, armoredSignature []byte, publicKey []byte) error 
 	desiredPk, _, _, _, err := ssh.ParseAuthorizedKey(publicKey)
 	if err != nil {
 		return err
+	}
+
+	// PROTOCOL.sshsig puts the signing key inside the signature, and that is the
+	// key ssh-keygen -Y verify checks against. Rekor verifies against the key the
+	// entry supplies instead, and canonicalizes the signature by re-wrapping it
+	// around whatever key the blob carried, so without this check an entry can
+	// record a signature naming one key next to a publicKey field holding another.
+	if !bytes.Equal(signingKey(decodedSignature.pk).Marshal(), signingKey(desiredPk).Marshal()) {
+		return fmt.Errorf("public key in signature (%s) does not match the public key provided (%s)",
+			ssh.FingerprintSHA256(decodedSignature.pk), ssh.FingerprintSHA256(desiredPk))
 	}
 
 	// Hash the message so we can verify it against the signature.
