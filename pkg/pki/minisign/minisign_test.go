@@ -17,6 +17,7 @@ package minisign
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
@@ -483,5 +484,77 @@ func TestRejectSLHDSA(t *testing.T) {
 	}}
 	if err := edSig.Verify(strings.NewReader("hello"), slhKeyStruct); err == nil {
 		t.Error("expected Verify to reject SLH-DSA public key")
+	}
+}
+
+// minisignKeyAndSig builds a minisign public key and a detached signature over
+// message, both carrying keyID, without touching the testdata fixtures.
+func minisignKeyAndSig(t *testing.T, keyID [8]byte, message []byte) (string, string, ed25519.PublicKey) {
+	t.Helper()
+
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var keyBody []byte
+	keyBody = append(keyBody, algEd25519[:]...)
+	keyBody = append(keyBody, keyID[:]...)
+	keyBody = append(keyBody, pub...)
+
+	var sigBody []byte
+	sigBody = append(sigBody, algEd25519[:]...)
+	sigBody = append(sigBody, keyID[:]...)
+	sigBody = append(sigBody, ed25519.Sign(priv, message)...)
+
+	keyText := "untrusted comment: minisign public key\n" + base64.StdEncoding.EncodeToString(keyBody) + "\n"
+	sigText := "untrusted comment:\n" + base64.StdEncoding.EncodeToString(sigBody) + "\n"
+	return keyText, sigText, pub
+}
+
+// TestVerifyRejectsMismatchedKeyID pairs a valid Ed25519 signature with a key ID
+// that belongs to another key. Verify must refuse it rather than persist the
+// unchecked ID through CanonicalValue, while keys stored in the legacy format
+// (which carry no key ID at all) must keep verifying.
+func TestVerifyRejectsMismatchedKeyID(t *testing.T) {
+	message := []byte("hello, world!")
+	signerID := [8]byte{1, 2, 3, 4, 5, 6, 7, 8}
+
+	keyText, sigText, rawPub := minisignKeyAndSig(t, signerID, message)
+
+	k, err := NewPublicKey(strings.NewReader(keyText))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := NewSignature(strings.NewReader(sigText))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Verify(bytes.NewReader(message), k); err != nil {
+		t.Fatalf("expected the matching pair to verify: %v", err)
+	}
+
+	// same key material, but the signature claims a different key ID
+	var otherID [8]byte
+	copy(otherID[:], []byte{8, 7, 6, 5, 4, 3, 2, 1})
+	var sigBody []byte
+	sigBody = append(sigBody, algEd25519[:]...)
+	sigBody = append(sigBody, otherID[:]...)
+	sigBody = append(sigBody, s.signature.Signature...)
+	mismatched, err := NewSignature(strings.NewReader("untrusted comment:\n" + base64.StdEncoding.EncodeToString(sigBody) + "\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mismatched.Verify(bytes.NewReader(message), k); err == nil {
+		t.Error("expected error for a signature whose key ID does not match the public key")
+	}
+
+	// a key stored in the legacy bare 32-byte format has no key ID to bind
+	legacy, err := NewPublicKey(bytes.NewReader(rawPub))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Verify(bytes.NewReader(message), legacy); err != nil {
+		t.Errorf("expected a legacy key with no key ID to still verify: %v", err)
 	}
 }

@@ -22,6 +22,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"golang.org/x/crypto/ssh"
 )
 
 var (
@@ -328,5 +330,37 @@ func runErr(t *testing.T, stdin []byte, args ...string) {
 	t.Logf("cmd %v: %s", cmd, string(out))
 	if err == nil {
 		t.Fatal("expected error")
+	}
+}
+
+// TestVerifyRejectsMismatchedEmbeddedKey wraps a signature around a public key
+// that did not produce it. The entry's own public key still verifies the
+// signature, so without a binding check the log would hold a signature naming
+// one key next to a publicKey field holding another.
+func TestVerifyRejectsMismatchedEmbeddedKey(t *testing.T) {
+	data := []byte("some data")
+
+	signer, err := ssh.ParsePrivateKey([]byte(sshPrivateKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := ssh.ParsePrivateKey([]byte(otherSSHPrivateKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sig, err := sign(signer.(ssh.AlgorithmSigner), bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	armored := Armor(sig, other.PublicKey())
+	if err := Verify(bytes.NewReader(data), armored, []byte(sshPublicKey)); err == nil {
+		t.Error("expected error for a signature carrying a different public key")
+	}
+
+	// the matching pair must still verify
+	if err := Verify(bytes.NewReader(data), Armor(sig, signer.PublicKey()), []byte(sshPublicKey)); err != nil {
+		t.Error(err)
 	}
 }
