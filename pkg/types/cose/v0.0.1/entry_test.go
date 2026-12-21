@@ -515,6 +515,64 @@ func TestV001Entry_IndexKeysIntegerContentType(t *testing.T) {
 	mustContain(t, rawDigest, got)
 }
 
+func TestV001Entry_IndexKeysFromCanonicalizedEntry(t *testing.T) {
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKIXPublicKey(&priv.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := pem.EncodeToMemory(&pem.Block{
+		Bytes: der,
+		Type:  "PUBLIC KEY",
+	})
+
+	payload := []byte("hello")
+	msg := makeSignedCose(t, priv, payload, nil, "")
+
+	v := &V001Entry{}
+	if err := v.Unmarshal(&models.Cose{
+		Spec: &models.CoseV001Schema{
+			Data:      &models.CoseV001SchemaData{},
+			PublicKey: p(pub),
+			Message:   msg,
+		},
+	}); err != nil {
+		t.Fatalf("V001Entry.Unmarshal() error = %v", err)
+	}
+	canonical, err := v.Canonicalize(context.Background())
+	if err != nil {
+		t.Fatalf("V001Entry.Canonicalize() error = %v", err)
+	}
+
+	// backfill-index and logEntryFromLeaf rebuild entries from the canonicalized
+	// leaf, which does not carry the message the entry was created from
+	pe, err := models.UnmarshalProposedEntry(bytes.NewReader(canonical), runtime.JSONConsumer())
+	if err != nil {
+		t.Fatalf("unexpected err unmarshalling canonicalized entry: %v", err)
+	}
+	ei, err := types.UnmarshalEntry(pe)
+	if err != nil {
+		t.Fatalf("unexpected err from type-specific unmarshalling: %v", err)
+	}
+	got, err := ei.IndexKeys()
+	if err != nil {
+		t.Fatalf("IndexKeys() error = %v", err)
+	}
+
+	envelopeHash := sha256.Sum256(msg)
+	mustContain(t, "sha256:"+hex.EncodeToString(envelopeHash[:]), got)
+	payloadHash := sha256.Sum256(payload)
+	mustContain(t, "sha256:"+hex.EncodeToString(payloadHash[:]), got)
+
+	emptyHash := sha256.Sum256(nil)
+	if slices.Contains(got, "sha256:"+hex.EncodeToString(emptyHash[:])) {
+		t.Fatalf("index keys %v contain the digest of an empty message", got)
+	}
+}
+
 func TestV001Entry_Attestation(t *testing.T) {
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {

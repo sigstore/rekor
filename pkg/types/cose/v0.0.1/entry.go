@@ -102,14 +102,29 @@ func (v V001Entry) IndexKeys() ([]string, error) {
 	result = append(result, keyObj.Subjects()...)
 
 	// 2. Overall envelope
-	result = append(result, formatKey(v.CoseObj.Message))
+	if len(v.CoseObj.Message) > 0 {
+		result = append(result, formatKey(v.CoseObj.Message))
+	} else if v.CoseObj.Data != nil && v.CoseObj.Data.EnvelopeHash != nil &&
+		v.CoseObj.Data.EnvelopeHash.Algorithm != nil && v.CoseObj.Data.EnvelopeHash.Value != nil {
+		// Message is only populated while the entry is being created, so on
+		// retrieval take the envelope hash back from the canonicalized entry
+		// rather than hashing the absent message.
+		result = append(result, strings.ToLower(fmt.Sprintf("%s:%s",
+			*v.CoseObj.Data.EnvelopeHash.Algorithm, *v.CoseObj.Data.EnvelopeHash.Value)))
+	}
 
 	// 3. Payload
 	if v.sign1Msg != nil {
 		result = append(result, formatKey(v.sign1Msg.Payload))
 	} else {
-		// If no payload exists (it's unpacked in validate() method)
-		// return now, as we will not be able to extract any headers
+		// The payload is unpacked from the message in validate(), so on retrieval
+		// take the payload hash from the canonicalized entry and return now, as we
+		// will not be able to extract any headers
+		if v.CoseObj.Data != nil && v.CoseObj.Data.PayloadHash != nil &&
+			v.CoseObj.Data.PayloadHash.Algorithm != nil && v.CoseObj.Data.PayloadHash.Value != nil {
+			result = append(result, strings.ToLower(fmt.Sprintf("%s:%s",
+				*v.CoseObj.Data.PayloadHash.Algorithm, *v.CoseObj.Data.PayloadHash.Value)))
+		}
 		return result, nil
 	}
 
