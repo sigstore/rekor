@@ -83,32 +83,29 @@ func (s SignedNote) Verify(verifier signature.Verifier) bool {
 	if err != nil {
 		return false
 	}
+	switch pk.(type) {
+	case *rsa.PublicKey, *ecdsa.PublicKey, ed25519.PublicKey:
+	default:
+		return false
+	}
 	verifierPkHash, err := getPublicKeyHash(pk)
 	if err != nil {
 		return false
 	}
 
-	for _, s := range s.Signatures {
-		sigBytes, err := base64.StdEncoding.DecodeString(s.Base64)
+	for _, sig := range s.Signatures {
+		if sig.Hash != verifierPkHash {
+			continue
+		}
+		sigBytes, err := base64.StdEncoding.DecodeString(sig.Base64)
 		if err != nil {
-			return false
+			continue
 		}
-
-		if s.Hash != verifierPkHash {
-			return false
-		}
-
-		switch pk.(type) {
-		case *rsa.PublicKey, *ecdsa.PublicKey, ed25519.PublicKey:
-			break
-		default:
-			return false
-		}
-		if err := verifier.VerifySignature(bytes.NewReader(sigBytes), bytes.NewReader(msg)); err != nil {
-			return false
+		if err := verifier.VerifySignature(bytes.NewReader(sigBytes), bytes.NewReader(msg)); err == nil {
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 // MarshalText returns the common format representation of this SignedNote.

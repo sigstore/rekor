@@ -597,3 +597,56 @@ func TestUnmarshalCheckpointLargeInvalidSize(t *testing.T) {
 		t.Fatalf("error message unexpectedly large (%d bytes); input must not be quoted into error", len(err.Error()))
 	}
 }
+
+func TestSignedNoteVerifyMultipleSigners(t *testing.T) {
+	signerA, _, err := signature.NewECDSASignerVerifier(elliptic.P256(), rand.Reader, crypto.SHA256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signerB, _, err := signature.NewECDSASignerVerifier(elliptic.P256(), rand.Reader, crypto.SHA256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signerC, _, err := signature.NewECDSASignerVerifier(elliptic.P256(), rand.Reader, crypto.SHA256)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sn := SignedNote{Note: "multi-signer note\n"}
+	if _, err := sn.Sign("keyA", signerA, options.WithContext(context.Background())); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sn.Sign("keyB", signerB, options.WithContext(context.Background())); err != nil {
+		t.Fatal(err)
+	}
+
+	if !sn.Verify(signerA) {
+		t.Fatal("expected Verify(signerA) to succeed when signed by multiple keys")
+	}
+	if !sn.Verify(signerB) {
+		t.Fatal("expected Verify(signerB) to succeed when signed by multiple keys")
+	}
+	if sn.Verify(signerC) {
+		t.Fatal("expected Verify(signerC) to fail when signerC did not sign the note")
+	}
+
+	// A bad entry matching signerA's key hint before a valid signature must not mask it.
+	pubA, err := signerA.PublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hashA, err := getPublicKeyHash(pubA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withBadFirst := SignedNote{
+		Note: sn.Note,
+		Signatures: append([]note.Signature{
+			{Name: "keyA-bad-b64", Hash: hashA, Base64: "not_base 64"},
+			{Name: "keyA-bad-sig", Hash: hashA, Base64: "bm90IGEgc2ln"},
+		}, sn.Signatures...),
+	}
+	if !withBadFirst.Verify(signerA) {
+		t.Fatal("expected Verify(signerA) to succeed when a later signature for signerA is valid")
+	}
+}
