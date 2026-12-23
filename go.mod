@@ -18,7 +18,7 @@ require (
 	github.com/go-openapi/runtime v0.33.6
 	github.com/go-openapi/spec v1.0.2
 	github.com/go-openapi/strfmt v0.27.5
-	github.com/go-openapi/swag/cmdutils v0.29.3
+	github.com/go-openapi/swag/cmdutils v0.30.1
 	github.com/go-openapi/swag/conv v0.29.3
 	github.com/go-openapi/swag/jsonutils v0.29.3
 	github.com/go-openapi/swag/netutils v0.29.3
