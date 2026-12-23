@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-FROM ghcr.io/sigstore/scaffolding/trillian_log_server:v1.8.0-batched-queue@sha256:8b82b6a509b0861f25c11e4ca814828054d2772d3e74c054ef89b3cf185e20f3 AS server
+FROM ghcr.io/sigstore/scaffolding/trillian_log_server:v1.8.1-batched-queue@sha256:7ab463f0dd2b5489f523945a7ed05e4defb1a3d5effa5afdcca3d39421f4e277 AS server
 
 FROM golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 AS deploy
 
