@@ -19,6 +19,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/rsa"
@@ -193,12 +194,38 @@ func verifyDetached(keyring openpgp.EntityList, signed io.Reader, body []byte) e
 			continue
 		}
 
+		if err := rejectWeakSignatureHash(sig.v4.Hash); err != nil {
+			return err
+		}
+
 		// Check key validity when this signature was created, allowing
 		// historical entries to verify after their signing key expires.
 		cfg := &packet.Config{Time: func() time.Time { return sig.v4.CreationTime }}
 		_, err = openpgp.CheckDetachedSignature(keyring, signed, bytes.NewReader(body[packetStart:packetEnd]), cfg)
 		return err
 	}
+}
+
+// rejectWeakSignatureHash refuses PGP v4 signatures that were produced with a
+// cryptographically broken hash algorithm.
+//
+// MD5's collision resistance was broken in 2004 (Wang et al.) and chosen-prefix
+// collisions have been demonstrated since. RFC 6151 and NIST SP 800-131A
+// Rev. 2 both disallow MD5 for digital-signature generation and verification,
+// and RFC 9580 (OpenPGP) marks MD5 as "MUST NOT be used" for new signatures.
+// Accepting an MD5-hashed v4 signature here would let an attacker who can
+// produce an MD5 collision replace signed content with arbitrary bytes that
+// still verify against the uploaded signature, so we refuse it before handing
+// the signature to openpgp.CheckDetachedSignature.
+//
+// Legacy v3 signatures (processed via internal/pgpv3) are deliberately out of
+// scope for this check: v3 is defined around MD5/SHA-1 and rekor keeps the
+// separate adapted path for compatibility with historical RPM-style entries.
+func rejectWeakSignatureHash(h crypto.Hash) error {
+	if h == crypto.MD5 {
+		return fmt.Errorf("PGP signature hash %s is not accepted (RFC 6151, NIST SP 800-131A Rev. 2)", h)
+	}
+	return nil
 }
 
 // FetchSignature implements pki.Signature interface

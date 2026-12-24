@@ -27,6 +27,7 @@ import (
 	"os"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -1023,6 +1024,42 @@ func TestNewSignatureRejectsPrivateKeyPackets(t *testing.T) {
 			}
 			if elapsed > time.Second {
 				t.Fatalf("NewSignature() took %v, expected immediate rejection", elapsed)
+			}
+		})
+	}
+}
+
+// TestRejectWeakSignatureHash locks in the policy that PGP v4 signatures
+// produced with MD5 are refused before verification. MD5's collision
+// resistance was broken in 2004 (Wang et al.) and chosen-prefix collisions
+// have since been demonstrated; RFC 6151 and NIST SP 800-131A Rev. 2 both
+// disallow MD5 for digital signatures. Accepting an MD5-hashed signature here
+// would let an attacker who produces an MD5 collision bind a valid-looking
+// rekor entry to arbitrary content. Stronger hashes (SHA-256, SHA-512,
+// SHA3-256) remain accepted.
+func TestRejectWeakSignatureHash(t *testing.T) {
+	tests := []struct {
+		name    string
+		hash    crypto.Hash
+		wantErr bool
+	}{
+		{"MD5 is rejected", crypto.MD5, true},
+		{"SHA-1 is accepted (legacy, out of scope)", crypto.SHA1, false},
+		{"SHA-256 is accepted", crypto.SHA256, false},
+		{"SHA-384 is accepted", crypto.SHA384, false},
+		{"SHA-512 is accepted", crypto.SHA512, false},
+		{"SHA3-256 is accepted", crypto.SHA3_256, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := rejectWeakSignatureHash(tt.hash)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("rejectWeakSignatureHash(%s) = %v, wantErr=%v", tt.hash, err, tt.wantErr)
+			}
+			if tt.wantErr && err != nil {
+				if !strings.Contains(err.Error(), tt.hash.String()) {
+					t.Fatalf("rejected error %q must mention the hash name %q", err, tt.hash)
+				}
 			}
 		})
 	}
