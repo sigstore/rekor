@@ -201,18 +201,24 @@ func verifyDetached(keyring openpgp.EntityList, signed io.Reader, body []byte) e
 	}
 }
 
+const defaultFetchTimeout = 30 * time.Second
+
 // FetchSignature implements pki.Signature interface
 func FetchSignature(ctx context.Context, url string) (*Signature, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
 		return nil, fmt.Errorf("error initializing fetch for PGP signature: %w", err)
 	}
-	client := &http.Client{}
+	client := &http.Client{Timeout: defaultFetchTimeout}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("error fetching PGP signature: %w", err)
 	}
 	defer resp.Body.Close()
+
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return nil, fmt.Errorf("error fetching PGP signature: unexpected status %s", resp.Status)
+	}
 
 	sig, err := NewSignature(resp.Body)
 	if err != nil {
@@ -402,12 +408,16 @@ func FetchPublicKey(ctx context.Context, url string) (*PublicKey, error) {
 	if err != nil {
 		return nil, fmt.Errorf("error fetching PGP public key: %w", err)
 	}
-	client := &http.Client{}
+	client := &http.Client{Timeout: defaultFetchTimeout}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("error fetching PGP public key: %w", err)
 	}
 	defer resp.Body.Close()
+
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return nil, fmt.Errorf("error fetching PGP public key: unexpected status %s", resp.Status)
+	}
 
 	key, err := NewPublicKey(resp.Body)
 	if err != nil {
