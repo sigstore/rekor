@@ -27,6 +27,7 @@ import (
 	"os"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -1023,6 +1024,32 @@ func TestNewSignatureRejectsPrivateKeyPackets(t *testing.T) {
 			}
 			if elapsed > time.Second {
 				t.Fatalf("NewSignature() took %v, expected immediate rejection", elapsed)
+			}
+		})
+	}
+}
+
+func TestFetchSignatureAndPublicKey_Non2xxStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		want   string
+	}{
+		{name: "404 not found", status: http.StatusNotFound, want: "404"},
+		{name: "500 internal error", status: http.StatusInternalServerError, want: "500"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte("error body"))
+			}))
+			defer srv.Close()
+
+			if _, err := FetchSignature(t.Context(), srv.URL); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("FetchSignature() error = %v, want error containing %q", err, tc.want)
+			}
+			if _, err := FetchPublicKey(t.Context(), srv.URL); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("FetchPublicKey() error = %v, want error containing %q", err, tc.want)
 			}
 		})
 	}
