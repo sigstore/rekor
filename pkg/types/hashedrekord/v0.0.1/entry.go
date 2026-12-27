@@ -265,6 +265,13 @@ func (v *V001Entry) validate() (pkitypes.Signature, pkitypes.PublicKey, error) {
 		alg = crypto.SHA256
 	}
 
+	// the schema documents this as a lower case hexadecimal string and Canonicalize
+	// copies it into the leaf verbatim; hashedrekord never sees the artifact, so
+	// unlike the other types it cannot recompute the digest server side.
+	if strings.ToLower(*hash.Value) != *hash.Value {
+		return nil, nil, &types.InputValidationError{Err: errors.New("hash value must be a lower case hexadecimal string")}
+	}
+
 	decoded, err := hex.DecodeString(*hash.Value)
 	if err != nil {
 		return nil, nil, err
@@ -332,7 +339,7 @@ func (v V001Entry) CreateFromArtifactProperties(_ context.Context, props types.A
 	re.HashedRekordObj.Signature.PublicKey.Content = strfmt.Base64(publicKeyBytes[0])
 	re.HashedRekordObj.Data.Hash = &models.HashedrekordV001SchemaDataHash{
 		Algorithm: new(getDataHashAlgorithm(hashAlgorithm)),
-		Value:     new(hashValue),
+		Value:     new(strings.ToLower(hashValue)),
 	}
 
 	if _, _, err := re.validate(); err != nil {

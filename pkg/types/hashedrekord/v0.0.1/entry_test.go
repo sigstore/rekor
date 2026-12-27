@@ -32,6 +32,7 @@ import (
 	"errors"
 	"math/big"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/go-openapi/runtime"
@@ -92,6 +93,49 @@ func TestRejectsSHA1(t *testing.T) {
 	}
 }
 
+func TestCreateFromArtifactPropertiesLowerCasesHash(t *testing.T) {
+	privKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("error generating key: %v", err)
+	}
+	pubBytes, err := cryptoutils.MarshalPublicKeyToPEM(privKey.Public())
+	if err != nil {
+		t.Fatalf("error marshaling public key: %v", err)
+	}
+
+	data := []byte("data")
+	digest := sha256.Sum256(data)
+	signer, err := signature.LoadSigner(privKey, crypto.SHA256)
+	if err != nil {
+		t.Fatalf("error loading signer: %v", err)
+	}
+	sigBytes, err := signer.SignMessage(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("error signing message: %v", err)
+	}
+
+	// the --artifact-hash flag validators accept mixed case, so the created entry
+	// must carry the lower case form that validate() now requires
+	ap := types.ArtifactProperties{
+		ArtifactHash:   "sha256:" + strings.ToUpper(hex.EncodeToString(digest[:])),
+		PublicKeyBytes: [][]byte{pubBytes},
+		PKIFormat:      "x509",
+		SignatureBytes: sigBytes,
+	}
+
+	pe, err := NewEntry().CreateFromArtifactProperties(context.Background(), ap)
+	if err != nil {
+		t.Fatalf("unexpected error creating entry: %v", err)
+	}
+	spec, ok := pe.(*models.Hashedrekord).Spec.(models.HashedrekordV001Schema)
+	if !ok {
+		t.Fatalf("unexpected spec type %T", pe.(*models.Hashedrekord).Spec)
+	}
+	if got := conv.Value(spec.Data.Hash.Value); got != hex.EncodeToString(digest[:]) {
+		t.Errorf("expected lower case hash value, got %v", got)
+	}
+}
+
 func TestCrossFieldValidation(t *testing.T) {
 	type TestCase struct {
 		caseDesc                  string
@@ -146,6 +190,8 @@ func TestCrossFieldValidation(t *testing.T) {
 
 	edsha512Signer, _ := signature.LoadSignerWithOpts(edPrivKey, options.WithHash(crypto.SHA512), options.WithED25519ph())
 	edsha512SigBytes, _ := edsha512Signer.SignMessage(bytes.NewReader(dataBytes))
+
+	upperCaseDataSHA256 := strings.ToUpper(dataSHA256)
 
 	incorrectLengthHash := sha256.Sum224(dataBytes)
 	incorrectLengthSHA := hex.EncodeToString(incorrectLengthHash[:])
@@ -374,6 +420,29 @@ func TestCrossFieldValidation(t *testing.T) {
 					Data: &models.HashedrekordV001SchemaData{
 						Hash: &models.HashedrekordV001SchemaDataHash{
 							Value:     new(badDataSHA),
+							Algorithm: conv.Pointer(models.HashedrekordV001SchemaDataHashAlgorithmSha256),
+						},
+					},
+				},
+			},
+			expectedHashValue:         "sha256:" + dataSHA256,
+			expectUnmarshalSuccess:    false,
+			expectCanonicalizeSuccess: false,
+			expectedVerifierSuccess:   true,
+		},
+		{
+			caseDesc: "signature with upper case hash value",
+			entry: V001Entry{
+				HashedRekordObj: models.HashedrekordV001Schema{
+					Signature: &models.HashedrekordV001SchemaSignature{
+						Content: sha256SigBytes,
+						PublicKey: &models.HashedrekordV001SchemaSignaturePublicKey{
+							Content: keyBytes,
+						},
+					},
+					Data: &models.HashedrekordV001SchemaData{
+						Hash: &models.HashedrekordV001SchemaDataHash{
+							Value:     new(upperCaseDataSHA256),
 							Algorithm: conv.Pointer(models.HashedrekordV001SchemaDataHashAlgorithmSha256),
 						},
 					},
