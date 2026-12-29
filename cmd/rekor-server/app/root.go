@@ -147,6 +147,7 @@ Memory and file-based signers should only be used for testing.`)
 	rootCmd.PersistentFlags().Uint64("max_request_body_size", 0, "maximum size for HTTP request body, in bytes; set to 0 for unlimited")
 	rootCmd.PersistentFlags().Uint64("max_jar_metadata_size", 1048576, "maximum permitted size for jar META-INF/ files, in bytes; set to 0 for unlimited")
 	rootCmd.PersistentFlags().Uint64("max_apk_metadata_size", 1048576, "maximum permitted size for apk .SIGN and .PKGINFO files, in bytes; set to 0 for unlimited")
+	rootCmd.PersistentFlags().Int("max_envelope_signatures", 100, "maximum permitted number of signatures or verifiers in a proposed dsse or intoto v0.0.2 envelope; set to 0 for unlimited")
 
 	rootCmd.PersistentFlags().String("search_index.mysql.dsn", "", "DSN for index storage using MySQL")
 	rootCmd.PersistentFlags().Duration("search_index.mysql.conn_max_idletime", 0*time.Second, "maximum connection idle time")
@@ -281,4 +282,5 @@ func initConfig() {
 
 	config.MaxAPKMetadataSize = viper.GetUint64("max_apk_metadata_size")
 	config.MaxJarMetadataSize = viper.GetUint64("max_jar_metadata_size")
+	config.MaxEnvelopeSignatures = viper.GetInt("max_envelope_signatures")
 }

@@ -24,4 +24,9 @@ package config
 var (
 	MaxAPKMetadataSize uint64
 	MaxJarMetadataSize uint64
+	// MaxEnvelopeSignatures bounds the signatures and verifiers a proposed DSSE
+	// envelope may carry. Matching n signatures to n keys costs n(n+1)/2
+	// signature verifications, so an unbounded count makes the work quadratic
+	// in the request size.
+	MaxEnvelopeSignatures int
 )

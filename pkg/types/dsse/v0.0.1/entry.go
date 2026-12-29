@@ -34,6 +34,7 @@ import (
 	"github.com/go-openapi/swag/conv"
 	"github.com/in-toto/in-toto-golang/in_toto"
 	"github.com/secure-systems-lab/go-securesystemslib/dsse"
+	"github.com/sigstore/rekor/internal/config"
 	"github.com/sigstore/rekor/pkg/generated/models"
 	"github.com/sigstore/rekor/pkg/internal/log"
 	pkitypes "github.com/sigstore/rekor/pkg/pki/pkitypes"
@@ -284,6 +285,15 @@ func (v *V001Entry) Unmarshal(pe models.ProposedEntry) error {
 
 	if len(env.Signatures) == 0 {
 		return errors.New("DSSE envelope must contain 1 or more signatures")
+	}
+
+	// verifyEnvelope tries every verifier against every signature, so both
+	// counts have to be bounded before any of that work starts.
+	if n := len(env.Signatures); config.MaxEnvelopeSignatures > 0 && n > config.MaxEnvelopeSignatures {
+		return fmt.Errorf("number of signatures %d exceeds max allowed %d", n, config.MaxEnvelopeSignatures)
+	}
+	if n := len(dsseObj.ProposedContent.Verifiers); config.MaxEnvelopeSignatures > 0 && n > config.MaxEnvelopeSignatures {
+		return fmt.Errorf("number of verifiers %d exceeds max allowed %d", n, config.MaxEnvelopeSignatures)
 	}
 
 	allPubKeyBytes := make([][]byte, 0)

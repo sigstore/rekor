@@ -32,6 +32,7 @@ import (
 	"math/big"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/go-openapi/runtime"
@@ -43,6 +44,7 @@ import (
 	"github.com/in-toto/in-toto-golang/in_toto/slsa_provenance/common"
 	slsa "github.com/in-toto/in-toto-golang/in_toto/slsa_provenance/v0.2"
 	"github.com/secure-systems-lab/go-securesystemslib/dsse"
+	"github.com/sigstore/rekor/internal/config"
 	"github.com/sigstore/rekor/pkg/generated/models"
 	"github.com/sigstore/rekor/pkg/types"
 	"github.com/sigstore/sigstore/pkg/signature"
@@ -768,5 +770,75 @@ func TestInsertable(t *testing.T) {
 				t.Errorf("unexpected result calling Insertable: %v", err)
 			}
 		})
+	}
+}
+
+func signEnvelopeWithKeys(t *testing.T, keys []*ecdsa.PrivateKey, payload []byte) *dsse.Envelope {
+	t.Helper()
+	signers := make([]dsse.Signer, 0, len(keys))
+	for _, k := range keys {
+		s, err := signature.LoadECDSASigner(k, crypto.SHA256)
+		if err != nil {
+			t.Fatal(err)
+		}
+		signers = append(signers, &verifier{s: s})
+	}
+	es, err := dsse.NewEnvelopeSigner(signers...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dsseEnv, err := es.SignPayload(context.Background(), in_toto.PayloadType, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dsseEnv
+}
+
+func TestV002Entry_UnmarshalSignatureLimit(t *testing.T) {
+	keys := make([]*ecdsa.PrivateKey, 3)
+	pubs := make([][]byte, 3)
+	for i := range keys {
+		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		der, err := x509.MarshalPKIXPublicKey(k.Public())
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys[i] = k
+		pubs[i] = pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})
+	}
+
+	env := signEnvelopeWithKeys(t, keys, []byte("hellothispayloadisvalid"))
+	proposed := func() *models.Intoto {
+		return &models.Intoto{
+			APIVersion: new(APIVERSION),
+			Spec: &models.IntotoV002Schema{
+				Content: &models.IntotoV002SchemaContent{
+					Envelope: createRekorEnvelope(env, pubs),
+					Hash: &models.IntotoV002SchemaContentHash{
+						Algorithm: conv.Pointer(models.IntotoV002SchemaContentHashAlgorithmSha256),
+						Value:     new(envelopeHash(t, env)),
+					},
+				},
+			},
+		}
+	}
+
+	t.Cleanup(func() { config.MaxEnvelopeSignatures = 0 })
+
+	config.MaxEnvelopeSignatures = len(keys)
+	if err := (&V002Entry{}).Unmarshal(proposed()); err != nil {
+		t.Errorf("envelope at the limit was rejected: %v", err)
+	}
+
+	config.MaxEnvelopeSignatures = len(keys) - 1
+	err := (&V002Entry{}).Unmarshal(proposed())
+	if err == nil {
+		t.Fatal("expected an error for an envelope over the signature limit")
+	}
+	if !strings.Contains(err.Error(), "exceeds max allowed") {
+		t.Errorf("expected the limit to be reported, got: %v", err)
 	}
 }
