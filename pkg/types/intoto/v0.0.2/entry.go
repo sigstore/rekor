@@ -36,6 +36,7 @@ import (
 	"github.com/go-openapi/strfmt"
 	"github.com/go-openapi/swag/conv"
 
+	"github.com/sigstore/rekor/internal/config"
 	"github.com/sigstore/rekor/pkg/generated/models"
 	"github.com/sigstore/rekor/pkg/internal/log"
 	pkitypes "github.com/sigstore/rekor/pkg/pki/pkitypes"
@@ -326,6 +327,12 @@ func (v *V002Entry) Unmarshal(pe models.ProposedEntry) error {
 
 	if v.IntotoObj.Content.Envelope.PayloadType == nil {
 		return errors.New("missing payload type in intoto v0.0.2 entry")
+	}
+
+	// verifyEnvelope tries every supplied key against every signature, so the
+	// count has to be bounded before any of that work starts.
+	if n := len(v.IntotoObj.Content.Envelope.Signatures); config.MaxEnvelopeSignatures > 0 && n > config.MaxEnvelopeSignatures {
+		return fmt.Errorf("number of signatures %d exceeds max allowed %d", n, config.MaxEnvelopeSignatures)
 	}
 
 	env := &dsse.Envelope{

@@ -44,6 +44,7 @@ import (
 	slsaCommon "github.com/in-toto/in-toto-golang/in_toto/slsa_provenance/common"
 	slsa "github.com/in-toto/in-toto-golang/in_toto/slsa_provenance/v0.2"
 	"github.com/secure-systems-lab/go-securesystemslib/dsse"
+	"github.com/sigstore/rekor/internal/config"
 	"github.com/sigstore/rekor/pkg/generated/models"
 	"github.com/sigstore/rekor/pkg/types"
 	"github.com/sigstore/sigstore/pkg/signature"
@@ -804,4 +805,80 @@ P/K7lvWVeRzAftvXCYXfx4fxgS/tECPa8lVpadN3kmtdI4Ldn4+otmUJ0Q==
 			t.Fatalf("expected error for base64 signature with embedded newline")
 		}
 	})
+}
+
+func signEnvelopeWithKeys(t *testing.T, keys []*ecdsa.PrivateKey, payload []byte) *dsse.Envelope {
+	t.Helper()
+	signers := make([]dsse.Signer, 0, len(keys))
+	for _, k := range keys {
+		s, err := signature.LoadECDSASigner(k, crypto.SHA256)
+		if err != nil {
+			t.Fatal(err)
+		}
+		signers = append(signers, &sigdsse.SignerAdapter{SignatureSigner: s})
+	}
+	es, err := dsse.NewEnvelopeSigner(signers...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dsseEnv, err := es.SignPayload(context.Background(), in_toto.PayloadType, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dsseEnv
+}
+
+func TestV001Entry_UnmarshalEnvelopeLimits(t *testing.T) {
+	keys := make([]*ecdsa.PrivateKey, 3)
+	pubs := make([][]byte, 3)
+	for i := range keys {
+		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		der, err := x509.MarshalPKIXPublicKey(k.Public())
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys[i] = k
+		pubs[i] = pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})
+	}
+
+	env := signEnvelopeWithKeys(t, keys, []byte("hellothispayloadisvalid"))
+	proposed := func(verifiers [][]byte) *models.DSSE {
+		return &models.DSSE{
+			APIVersion: new(APIVERSION),
+			Spec: &models.DSSEV001Schema{
+				ProposedContent: createRekorEnvelope(env, verifiers),
+			},
+		}
+	}
+
+	t.Cleanup(func() { config.MaxEnvelopeSignatures = 0 })
+
+	config.MaxEnvelopeSignatures = len(keys)
+	if err := (&V001Entry{}).Unmarshal(proposed(pubs)); err != nil {
+		t.Errorf("envelope at the limit was rejected: %v", err)
+	}
+
+	config.MaxEnvelopeSignatures = len(keys) - 1
+	err := (&V001Entry{}).Unmarshal(proposed(pubs))
+	if err == nil {
+		t.Fatal("expected an error for an envelope over the signature limit")
+	}
+	if !strings.Contains(err.Error(), "number of signatures") {
+		t.Errorf("expected the signature limit to be reported, got: %v", err)
+	}
+
+	// Verifiers are counted separately, since the envelope and the verifier
+	// list are supplied independently for this type.
+	config.MaxEnvelopeSignatures = len(keys)
+	extra := append(append([][]byte{}, pubs...), pubs[0])
+	err = (&V001Entry{}).Unmarshal(proposed(extra))
+	if err == nil {
+		t.Fatal("expected an error for a verifier list over the limit")
+	}
+	if !strings.Contains(err.Error(), "number of verifiers") {
+		t.Errorf("expected the verifier limit to be reported, got: %v", err)
+	}
 }
