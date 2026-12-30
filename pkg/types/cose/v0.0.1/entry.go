@@ -130,8 +130,9 @@ func (v V001Entry) IndexKeys() ([]string, error) {
 			} else {
 				for _, sub := range stmt.Subject {
 					for alg, digest := range sub.Digest {
-						index := alg + ":" + digest
-						result = append(result, index)
+						if index, ok := types.DigestIndexKey(alg, digest); ok {
+							result = append(result, index)
+						}
 					}
 				}
 			}

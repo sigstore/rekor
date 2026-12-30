@@ -444,6 +444,15 @@ func TestV001Entry_IndexKeys(t *testing.T) {
 		Type:  "PUBLIC KEY",
 	})
 
+	const (
+		subjectDigest  = "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"
+		materialDigest = "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb"
+		// a digest set whose algorithm and value join into a URI SAN, the
+		// identity Fulcio issues to a GitHub Actions workflow
+		sanAlgorithm = "https"
+		sanDigest    = "//github.com/sigstore/rekor/.github/workflows/release.yml@refs/heads/main"
+	)
+
 	tests := []struct {
 		name      string
 		statement testStatement
@@ -457,14 +466,31 @@ func TestV001Entry_IndexKeys(t *testing.T) {
 			},
 		},
 		{
-			name: "subject",
-			want: []string{"sha256:foo"},
+			// the key would be "https://github.com/sigstore/rekor/.github/workflows/release.yml@refs/heads/main",
+			// which is a SAN and not a digest, so it is not indexed
+			name: "subject digest spelled as a URI SAN",
+			want: []string{},
 			statement: testStatement{
 				Subject: []testSubject{
 					{
 						Name: "foo",
 						Digest: map[string]string{
-							"sha256": "foo",
+							sanAlgorithm: sanDigest,
+						},
+					},
+				},
+				Predicate: "hello",
+			},
+		},
+		{
+			name: "subject",
+			want: []string{"sha256:" + subjectDigest},
+			statement: testStatement{
+				Subject: []testSubject{
+					{
+						Name: "foo",
+						Digest: map[string]string{
+							"sha256": subjectDigest,
 						},
 					},
 				},
@@ -473,14 +499,14 @@ func TestV001Entry_IndexKeys(t *testing.T) {
 		},
 		{
 			name: "slsa",
-			want: []string{"sha256:bar"},
+			want: []string{"sha256:" + materialDigest},
 			statement: testStatement{
 				Predicate: slsa.ProvenancePredicate{
 					Materials: []slsaCommon.ProvenanceMaterial{
 						{
 							URI: "foo",
 							Digest: map[string]string{
-								"sha256": "bar",
+								"sha256": materialDigest,
 							}},
 					},
 				},
@@ -488,13 +514,13 @@ func TestV001Entry_IndexKeys(t *testing.T) {
 		},
 		{
 			name: "slsa with header",
-			want: []string{"sha256:foo", "sha256:bar"},
+			want: []string{"sha256:" + subjectDigest, "sha256:" + materialDigest},
 			statement: testStatement{
 				Subject: []testSubject{
 					{
 						Name: "foo",
 						Digest: map[string]string{
-							"sha256": "foo",
+							"sha256": subjectDigest,
 						},
 					},
 				},
@@ -503,7 +529,7 @@ func TestV001Entry_IndexKeys(t *testing.T) {
 						{
 							URI: "foo",
 							Digest: map[string]string{
-								"sha256": "bar",
+								"sha256": materialDigest,
 							}},
 					},
 				},

@@ -147,3 +147,76 @@ func TestUnmarshalEntry_DoesNotApplyToReadPath(t *testing.T) {
 		t.Errorf("UnmarshalEntry must remain unaffected by submission allowlist; got: %v", err)
 	}
 }
+
+func TestDigestIndexKey(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		algorithm string
+		digest    string
+		want      string
+	}{
+		{
+			name:      "sha256",
+			algorithm: "sha256",
+			digest:    "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+			want:      "sha256:2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+		},
+		{
+			name:      "upper case hex",
+			algorithm: "sha256",
+			digest:    "2D711642B726B04401627CA9FBAC32F5C8530FB1903CC4DB02258717921A4881",
+			want:      "sha256:2D711642B726B04401627CA9FBAC32F5C8530FB1903CC4DB02258717921A4881",
+		},
+		{
+			name:      "algorithm name with an underscore",
+			algorithm: "sha512_256",
+			digest:    "abcdef",
+			want:      "sha512_256:abcdef",
+		},
+		{
+			name:      "git object",
+			algorithm: "gitCommit",
+			digest:    "e5f3a96a1f3a1e6b3b5e3c1d2a4b6c8d9e0f1a2b",
+			want:      "gitCommit:e5f3a96a1f3a1e6b3b5e3c1d2a4b6c8d9e0f1a2b",
+		},
+		{
+			name: "digest spelled so the key is a URI SAN",
+			// joins into https://github.com/sigstore/rekor/.github/workflows/release.yml@refs/heads/main
+			algorithm: "https",
+			digest:    "//github.com/sigstore/rekor/.github/workflows/release.yml@refs/heads/main",
+		},
+		{
+			name:      "digest spelled so the key is a SPIFFE SAN",
+			algorithm: "spiffe",
+			digest:    "//cluster.local/ns/default/sa/builder",
+		},
+		{
+			name:      "algorithm carries the separator",
+			algorithm: "sha256:deadbeef",
+			digest:    "deadbeef",
+		},
+		{
+			name:      "non hex digest",
+			algorithm: "arn",
+			digest:    "aws:ec2:region:123:image/ami-123abcd",
+		},
+		{
+			name:   "empty algorithm",
+			digest: "deadbeef",
+		},
+		{
+			name:      "empty digest",
+			algorithm: "sha256",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := DigestIndexKey(tt.algorithm, tt.digest)
+			if ok != (tt.want != "") {
+				t.Fatalf("DigestIndexKey(%q, %q) ok = %v, want %v", tt.algorithm, tt.digest, ok, tt.want != "")
+			}
+			if got != tt.want {
+				t.Errorf("DigestIndexKey(%q, %q) = %q, want %q", tt.algorithm, tt.digest, got, tt.want)
+			}
+		})
+	}
+}

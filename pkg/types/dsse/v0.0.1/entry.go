@@ -355,20 +355,18 @@ func (v *V001Entry) Unmarshal(pe models.ProposedEntry) error {
 
 		for _, subject := range extract.Subject {
 			for algorithm, digest := range subject.Digest {
-				v.extractedIndexKeys = append(
-					v.extractedIndexKeys,
-					algorithm+":"+digest,
-				)
+				if key, ok := types.DigestIndexKey(algorithm, digest); ok {
+					v.extractedIndexKeys = append(v.extractedIndexKeys, key)
+				}
 			}
 		}
 
 		if extract.Predicate != nil {
 			for _, material := range extract.Predicate.Materials {
 				for algorithm, digest := range material.Digest {
-					v.extractedIndexKeys = append(
-						v.extractedIndexKeys,
-						algorithm+":"+digest,
-					)
+					if key, ok := types.DigestIndexKey(algorithm, digest); ok {
+						v.extractedIndexKeys = append(v.extractedIndexKeys, key)
+					}
 				}
 			}
 		}
