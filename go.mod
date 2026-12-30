@@ -16,13 +16,13 @@ require (
 	github.com/go-openapi/errors v0.22.9
 	github.com/go-openapi/loads v0.25.5
 	github.com/go-openapi/runtime v0.33.6
-	github.com/go-openapi/spec v1.0.2
+	github.com/go-openapi/spec v1.0.4
 	github.com/go-openapi/strfmt v0.27.5
 	github.com/go-openapi/swag/cmdutils v0.29.3
-	github.com/go-openapi/swag/conv v0.29.3
-	github.com/go-openapi/swag/jsonutils v0.29.3
+	github.com/go-openapi/swag/conv v0.30.1
+	github.com/go-openapi/swag/jsonutils v0.30.1
 	github.com/go-openapi/swag/netutils v0.29.3
-	github.com/go-openapi/swag/typeutils v0.29.3
+	github.com/go-openapi/swag/typeutils v0.30.1
 	github.com/go-openapi/validate v1.0.4
 	github.com/go-redis/redismock/v9 v9.2.0
 	github.com/go-sql-driver/mysql v1.11.0
@@ -51,7 +51,7 @@ require (
 	github.com/spf13/pflag v1.1.0
 	github.com/spf13/viper v1.21.0
 	github.com/stretchr/testify v1.12.1
-	github.com/theupdateframework/go-tuf v0.7.1
+	github.com/theupdateframework/go-tuf v0.7.2
 	github.com/tink-crypto/tink-go-awskms/v3 v3.0.0
 	github.com/tink-crypto/tink-go-gcpkms/v2 v2.4.0
 	github.com/tink-crypto/tink-go/v2 v2.9.0
@@ -133,15 +133,17 @@ require (
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/go-openapi/analysis v1.0.2 // indirect
-	github.com/go-openapi/jsonpointer v1.0.3 // indirect
-	github.com/go-openapi/jsonreference v1.0.3 // indirect
+	github.com/go-openapi/core/json v0.0.5 // indirect
+	github.com/go-openapi/go-yaml v0.0.6 // indirect
+	github.com/go-openapi/jsonpointer v1.0.4 // indirect
+	github.com/go-openapi/jsonreference v1.0.4 // indirect
 	github.com/go-openapi/runtime/server-middleware v0.33.5 // indirect
 	github.com/go-openapi/swag/fileutils v0.29.3 // indirect
-	github.com/go-openapi/swag/loading v0.29.3 // indirect
+	github.com/go-openapi/swag/loading v0.30.1 // indirect
 	github.com/go-openapi/swag/mangling v0.29.2 // indirect
-	github.com/go-openapi/swag/pools v0.29.3 // indirect
-	github.com/go-openapi/swag/stringutils v0.29.3 // indirect
-	github.com/go-openapi/swag/yamlutils v0.29.3 // indirect
+	github.com/go-openapi/swag/pools v0.30.1 // indirect
+	github.com/go-openapi/swag/stringutils v0.30.1 // indirect
+	github.com/go-openapi/swag/yamlutils v0.30.1 // indirect
 	github.com/godbus/dbus/v5 v5.1.0 // indirect
 	github.com/golang-jwt/jwt/v5 v5.3.1 // indirect
 	github.com/google/go-containerregistry v0.22.1 // indirect
