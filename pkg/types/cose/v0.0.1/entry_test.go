@@ -410,6 +410,79 @@ func TestV001Entry_IndexKeys(t *testing.T) {
 	mustContain(t, "sha256:ad92c12d7947cc04000948248ccf305682f395af3e109ed044081dbb40182e6c", got)
 }
 
+// A digest set is attacker supplied and shares the index namespace with the
+// subject alternative names of the entry's certificate, so a digest that is not
+// a hex digest must not become a key: "https" over
+// "//github.com/sigstore/rekor/..." would otherwise join into the URI SAN
+// Fulcio issues to that repository's release workflow.
+func TestV001Entry_IndexKeysSkipsNonDigestSubject(t *testing.T) {
+	payloadType := "application/vnd.in-toto+json"
+	const sanKey = "https://github.com/sigstore/rekor/.github/workflows/release.yml@refs/heads/main"
+	attestation := `
+{
+  "_type": "https://in-toto.io/Statement/v0.1",
+  "predicateType": "https://slsa.dev/provenance/v0.2",
+  "subject": [
+    {
+      "name": "foo",
+      "digest": {
+        "https": "//github.com/sigstore/rekor/.github/workflows/release.yml@refs/heads/main",
+        "sha256": "ad92c12d7947cc04000948248ccf305682f395af3e109ed044081dbb40182e6c"
+      }
+    }
+  ],
+  "predicate": {
+    "builder": {
+      "id": "https://example.com/test-builder"
+    },
+    "buildType": "test"
+  }
+}
+`
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	der, err := x509.MarshalPKIXPublicKey(&priv.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := pem.EncodeToMemory(&pem.Block{
+		Bytes: der,
+		Type:  "PUBLIC KEY",
+	})
+
+	rawMsg := []byte(attestation)
+	msg := makeSignedCose(t, priv, rawMsg, nil, payloadType)
+	pk, err := sigx509.NewPublicKey(bytes.NewReader(pub))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	v := V001Entry{
+		CoseObj: models.CoseV001Schema{
+			Message:   msg,
+			Data:      &models.CoseV001SchemaData{},
+			PublicKey: p(pub),
+		},
+		keyObj: pk,
+	}
+	if err := v.validate(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := v.IndexKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if slices.Contains(got, sanKey) {
+		t.Errorf("index keys %v contain the SAN %s", got, sanKey)
+	}
+	// the well formed digest in the same subject is still indexed
+	mustContain(t, "sha256:ad92c12d7947cc04000948248ccf305682f395af3e109ed044081dbb40182e6c", got)
+}
+
 func TestV001Entry_IndexKeysWrongContentType(t *testing.T) {
 	payloadType := "application/vnd.in-toto+json"
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)

@@ -237,6 +237,55 @@ func CanonicalizeEntry(ctx context.Context, entry EntryImpl) ([]byte, error) {
 	return jcs.Canonicalize(canonicalEntry)
 }
 
+// DigestIndexKey returns the search index key for one entry of an in-toto
+// DigestSet, and reports whether the entry can be used as one.
+//
+// Index keys share a single flat namespace which also holds the subject
+// alternative names of an entry's verified certificate, and a SAN is any string
+// at all, so a digest set that is not restricted to an algorithm name and a hex
+// digest can be spelled to land on one: the algorithm "https" over the digest
+// "//example.com/path" joins into a URI SAN. in-toto's DigestSet has consumers
+// ignore algorithms they do not accept, and every algorithm it defines encodes
+// its value in hex, which is also the shape of every other hash key Rekor
+// indexes and of the keys its hash search path builds.
+func DigestIndexKey(algorithm, digest string) (string, bool) {
+	if !isAlgorithmName(algorithm) || !isHex(digest) {
+		return "", false
+	}
+	return algorithm + ":" + digest, true
+}
+
+// isAlgorithmName reports whether s is a bare algorithm name, so that the key
+// DigestIndexKey builds holds exactly one separator.
+func isAlgorithmName(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_', r == '-':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// isHex reports whether s is a non-empty hexadecimal string.
+func isHex(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		switch {
+		case r >= '0' && r <= '9', r >= 'a' && r <= 'f', r >= 'A' && r <= 'F':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // ArtifactProperties provide a consistent struct for passing values from
 // CLI flags to the type+version specific CreateProposeEntry() methods
 type ArtifactProperties struct {

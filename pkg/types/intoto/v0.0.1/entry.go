@@ -119,7 +119,9 @@ func (v V001Entry) IndexKeys() ([]string, error) {
 		}
 		for _, s := range statement.Subject {
 			for alg, ds := range s.Digest {
-				result = append(result, alg+":"+ds)
+				if key, ok := types.DigestIndexKey(alg, ds); ok {
+					result = append(result, key)
+				}
 			}
 		}
 		// Not all in-toto statements will contain a SLSA provenance predicate.
@@ -129,7 +131,9 @@ func (v V001Entry) IndexKeys() ([]string, error) {
 			if predicate.Predicate.Materials != nil {
 				for _, s := range predicate.Predicate.Materials {
 					for alg, ds := range s.Digest {
-						result = append(result, alg+":"+ds)
+						if key, ok := types.DigestIndexKey(alg, ds); ok {
+							result = append(result, key)
+						}
 					}
 				}
 			}
