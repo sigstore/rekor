@@ -353,6 +353,7 @@ func (v V001Entry) CreateFromArtifactProperties(ctx context.Context, props types
 			}
 		}
 		artifactBytes, err = io.ReadAll(artifactReader)
+		_ = artifactReader.Close()
 		if err != nil {
 			return nil, fmt.Errorf("error reading chart file: %w", err)
 		}
